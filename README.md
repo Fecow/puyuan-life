@@ -15,6 +15,7 @@
 
 ## 目录
 
+- [界面预览](#界面预览)
 - [这个 App 解决什么问题](#这个-app-解决什么问题)
 - [功能一览](#功能一览)
 - [功能详解](#功能详解)
@@ -32,6 +33,33 @@
 - [隐私与数据](#隐私与数据)
 - [已知限制](#已知限制)
 - [致谢与许可](#致谢与许可)
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/schedule.jpg" width="230" alt="周课表"></td>
+    <td align="center" width="33%"><img src="docs/screenshots/shower.jpg" width="230" alt="洗澡"></td>
+    <td align="center" width="33%"><img src="docs/screenshots/grades.jpg" width="230" alt="成绩查询"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>周课表 · 周次切换、单双周、教室与教师</sub></td>
+    <td align="center"><sub>洗澡 · 蓝牙开关水、余额、用水计时</sub></td>
+    <td align="center"><sub>成绩 · 点开科目看平时 / 期末 / 总评</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/exams.jpg" width="230" alt="考试信息"></td>
+    <td align="center"><img src="docs/screenshots/classrooms.jpg" width="230" alt="空闲教室"></td>
+    <td align="center"><img src="docs/screenshots/classrooms-filter.jpg" width="230" alt="空闲教室筛选"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>考试信息 · 任意学期切换</sub></td>
+    <td align="center"><sub>空闲教室 · 楼栋筛选与座位数</sub></td>
+    <td align="center"><sub>空闲教室 · 周次 / 星期 / 节次任意组合</sub></td>
+  </tr>
+</table>
 
 ---
 
