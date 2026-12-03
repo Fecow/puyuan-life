@@ -97,7 +97,11 @@ fun ScheduleGrid(
     // 只由设置决定：勾选“显示周六 / 周日”就恒显示 7 列（即使当周末没课），
     // 避免列数随周次忽宽忽窄、也避免开关看起来“失灵”。
     val shownDays = if (showWeekend) 1..7 else 1..5
-    val maxPeriod = maxOf(8, weekCourses.maxOfOrNull { it.endPeriod } ?: 8)
+    // 行数由作息表决定：作息定义了几节就画几节，不随「本周最晚的那节课」缩水。
+    // 之前取 maxOf(8, 本周最大 endPeriod)，晚课只排到第 11 节时网格就只剩 11 行，
+    // 第 12、13 节（普洱学院晚课）整块消失，既看不到也拖不进去。
+    val maxPeriod = maxOf(periodTimes.size, weekCourses.maxOfOrNull { it.endPeriod } ?: 0)
+        .coerceIn(8, 16)
     val coursesByDay = remember(weekCourses, showWeekend) {
         shownDays.associateWith { day -> weekCourses.filter { it.dayOfWeek == day } }
     }

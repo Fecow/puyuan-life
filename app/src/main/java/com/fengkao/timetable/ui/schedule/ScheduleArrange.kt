@@ -93,7 +93,9 @@ class GridDraft(
     val onGesture: (GridGesture) -> Unit,
 )
 
-private val ArrangeMaxPeriod = 12
+// 排课时可选到的最大节次。普洱学院的作息是 13 节（晚课 11-13），
+// 这里曾写死 12，导致第 13 节在排课面板里选不到。
+private val ArrangeMaxPeriod = 13
 private val ArrangeDayMarks = listOf("一", "二", "三", "四", "五", "六", "日")
 
 private fun ArrangeSlot.shortText(): String =
