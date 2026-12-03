@@ -123,6 +123,8 @@ fun UpdateDialog(
                     when {
                         downloading -> "下载中 $progress%"
                         info.apkUrl != null -> "下载并安装"
+                        // 说明里带了网盘链接时，按钮如实写出去哪下，别让人以为是应用内下载
+                        info.pageUrl.contains("quark") || info.pageUrl.contains("alipan") -> "去网盘下载"
                         else -> "打开发布页"
                     },
                     color = if (downloading) InkGray else BrandGreen,

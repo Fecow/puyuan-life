@@ -177,6 +177,20 @@ class UpdateChecker(
          * SHA-256 取 `digest` 字段（GitHub 2025 年起为每个 asset 生成，
          * 形如 `sha256:abcd…`）；老发布没有这个字段，此时下载后不校验。
          */
+        /**
+         * Release 说明里出现的网盘分享链接。
+         *
+         * 用途：GitHub 的 Release 资产在国内下不动（数据面被阻断），但夸克、阿里云盘这类
+         * 网盘国内速度正常。把分享链接写进 Release 说明，客户端就改走「打开网盘页手动下载」，
+         * 而不是卡在 0% 的进度条上。
+         *
+         * 用说明正文传递而不是编译进包的原因：换一次网盘链接只需编辑 Release 说明，
+         * 不用重新出包、不用让所有人再更新一次。
+         */
+        private val PAN_LINK = Regex(
+            """https?://(?:pan\.quark\.cn/s/|www\.aliyundrive\.com/s/|www\.alipan\.com/s/)[A-Za-z0-9_-]+"""
+        )
+
         fun parseGithubRelease(body: String, currentVersion: String, currentVersionCode: Int): UpdateInfo {
             val json = JSONObject(body)
             val tag = json.optString("tag_name").ifBlank { json.optString("name") }
@@ -184,13 +198,18 @@ class UpdateChecker(
             if (version.isBlank()) throw IOException("版本号无法识别")
             val asset = pickApk(json.optJSONArray("assets"))
             val digest = asset?.optString("digest").orEmpty()
+            val notes = json.optString("body").trim()
+            // 说明里给了网盘链接就用它，并主动清掉 APK 直链——
+            // 留着直链会让用户点「下载并安装」后卡住，比不给入口更糟。
+            val panLink = PAN_LINK.find(notes)?.value
             return UpdateInfo(
                 version = version,
                 versionCode = 0,
                 title = json.optString("name").ifBlank { "普院生活 $version" },
-                notes = json.optString("body").trim(),
-                pageUrl = json.optString("html_url"),
-                apkUrl = asset?.optString("browser_download_url")?.takeIf { it.isNotBlank() },
+                notes = notes,
+                pageUrl = panLink ?: json.optString("html_url"),
+                apkUrl = if (panLink != null) null
+                else asset?.optString("browser_download_url")?.takeIf { it.isNotBlank() },
                 sha256 = digest.removePrefix("sha256:").takeIf { it.length == 64 },
                 sizeBytes = asset?.optLong("size", 0L) ?: 0L,
                 // GitHub Release 没有「最低支持版本」这个概念，一律非强制；

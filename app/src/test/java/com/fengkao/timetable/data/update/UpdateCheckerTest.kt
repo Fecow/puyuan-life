@@ -131,6 +131,28 @@ class UpdateCheckerTest {
         assertFalse(info.apkUrl!!.contains("debug"))
     }
 
+    /**
+     * Release 说明里带网盘链接时，客户端要改走「打开网盘页」，并且**清掉** APK 直链——
+     * 留着直链会让用户点「下载并安装」后卡在 0%，比不给入口更难受。
+     */
+    @Test
+    fun panLinkInNotesOverridesApkAsset() {
+        val body = githubRelease().replace(
+            "\"body\": \"### 修复",
+            "\"body\": \"下载：https://pan.quark.cn/s/abc123def ### 修复",
+        )
+        val info = UpdateChecker.parseGithubRelease(body, "1.0.0", 10000)
+        assertNull(info.apkUrl)
+        assertEquals("https://pan.quark.cn/s/abc123def", info.pageUrl)
+        assertTrue(info.notes.contains("pan.quark.cn"))
+    }
+
+    /** 说明里没有网盘链接时维持原行为，仍然走 Release 资产直链。 */
+    @Test
+    fun githubReleaseKeepsAssetWhenNoPanLink() {
+        assertTrue(UpdateChecker.parseGithubRelease(githubRelease(), "1.0.0", 10000).apkUrl != null)
+    }
+
     @Test
     fun githubReleaseWithoutDigestSkipsVerification() {
         // 2025 年之前的 Release 没有 digest 字段，此时只能不校验
