@@ -36,6 +36,7 @@ adb exec-out screencap -p > schedule.png
 | 洗衣下单（机型与价目） | `wash.png` |
 | 成绩查询（展开分项） | `grades.png` |
 | 空闲教室（多节次组合查询） | `classrooms.png` |
+| 考试信息（学期切换 + 考试安排） | `exams.png` |
 | 班级课表查询（四级级联） | `class-table.png` |
 | 学习通通知中心 | `notices.png` |
 | 我的页面 | `profile.png` |
