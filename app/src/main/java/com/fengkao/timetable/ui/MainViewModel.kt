@@ -799,6 +799,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             githubRepo = BuildConfig.GITHUB_REPO,
             currentVersion = BuildConfig.VERSION_NAME,
             currentVersionCode = BuildConfig.VERSION_CODE,
+            defaultPanUrl = BuildConfig.PAN_URL,
         )
         if (!checker.configured) {
             if (manual) {
@@ -902,12 +903,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 冷启动自动检查：距上次检查超过 12 小时才查，避免每次杀进程回来都打 GitHub */
+    /**
+     * 冷启动自动检查：半小时内查过就跳过。
+     *
+     * 窗口不能再放大——「进软件就该知道有没有新版」是基本预期，
+     * 但每次切前台都打一次 GitHub 也没必要。半小时足够覆盖
+     * 「开一次看一眼、过会儿再开一次」的节奏，又不至于一天请求几十次。
+     */
     fun autoCheckUpdate() {
         viewModelScope.launch {
             val s = container.settings.first()
             val now = System.currentTimeMillis()
-            if (now - s.lastUpdateCheckAt < 12 * 60 * 60 * 1000L) return@launch
+            if (now - s.lastUpdateCheckAt < 30 * 60 * 1000L) return@launch
             checkUpdate(manual = false)
         }
     }

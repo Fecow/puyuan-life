@@ -33,6 +33,13 @@ data class UpdateInfo(
     val force: Boolean,
     /** 是否比当前安装的版本新 */
     val newer: Boolean,
+    /**
+     * GitHub Release 页面。和 [panUrl] 一起交给用户自己挑：
+     * 国内直连 GitHub 的资产下不动，但有人手上有梯子；两条路都给，别替用户决定。
+     */
+    val githubUrl: String? = null,
+    /** 网盘分享页（夸克 / 阿里云盘），国内速度正常，只能跳浏览器手动下载 */
+    val panUrl: String? = null,
 )
 
 /**
@@ -53,6 +60,11 @@ class UpdateChecker(
     private val githubRepo: String = "",
     private val currentVersion: String,
     private val currentVersionCode: Int = 0,
+    /**
+     * 内置的网盘分享页。Release 说明里没写网盘链接时用它兜底，
+     * 这样换不换说明都能给用户一条国内能走的路。
+     */
+    private val defaultPanUrl: String = "",
 ) {
 
     private val http = OkHttpClient.Builder()
@@ -76,11 +88,11 @@ class UpdateChecker(
         runCatching {
             when {
                 manifestUrl.isNotBlank() -> parseManifest(
-                    fetch(manifestUrl), currentVersion, currentVersionCode,
+                    fetch(manifestUrl), currentVersion, currentVersionCode, defaultPanUrl,
                 )
                 githubRepo.isNotBlank() -> parseGithubRelease(
                     fetch("https://api.github.com/repos/$githubRepo/releases/latest"),
-                    currentVersion, currentVersionCode,
+                    currentVersion, currentVersionCode, defaultPanUrl,
                 )
                 else -> throw IOException("服务器地址未配置，当前版本不支持在线更新")
             }
@@ -144,7 +156,12 @@ class UpdateChecker(
          * }
          * ```
          */
-        fun parseManifest(body: String, currentVersion: String, currentVersionCode: Int): UpdateInfo {
+        fun parseManifest(
+            body: String,
+            currentVersion: String,
+            currentVersionCode: Int,
+            defaultPanUrl: String = "",
+        ): UpdateInfo {
             val json = JSONObject(body)
             val version = normalizeVersion(
                 json.optString("versionName").ifBlank { json.optString("version") }
@@ -164,6 +181,9 @@ class UpdateChecker(
                 force = json.optBoolean("force", false) ||
                     (minSupported > 0 && currentVersionCode in 1 until minSupported),
                 newer = isNewerThan(code, version, currentVersionCode, currentVersion),
+                githubUrl = json.optString("githubUrl").takeIf { it.isNotBlank() },
+                panUrl = json.optString("panUrl").takeIf { it.isNotBlank() }
+                    ?: defaultPanUrl.takeIf { it.isNotBlank() },
             )
         }
 
@@ -191,7 +211,12 @@ class UpdateChecker(
             """https?://(?:pan\.quark\.cn/s/|www\.aliyundrive\.com/s/|www\.alipan\.com/s/)[A-Za-z0-9_-]+"""
         )
 
-        fun parseGithubRelease(body: String, currentVersion: String, currentVersionCode: Int): UpdateInfo {
+        fun parseGithubRelease(
+            body: String,
+            currentVersion: String,
+            currentVersionCode: Int,
+            defaultPanUrl: String = "",
+        ): UpdateInfo {
             val json = JSONObject(body)
             val tag = json.optString("tag_name").ifBlank { json.optString("name") }
             val version = normalizeVersion(tag)
@@ -201,13 +226,14 @@ class UpdateChecker(
             val notes = json.optString("body").trim()
             // 说明里给了网盘链接就用它，并主动清掉 APK 直链——
             // 留着直链会让用户点「下载并安装」后卡住，比不给入口更糟。
-            val panLink = PAN_LINK.find(notes)?.value
+            val panLink = PAN_LINK.find(notes)?.value ?: defaultPanUrl.takeIf { it.isNotBlank() }
+            val htmlUrl = json.optString("html_url").takeIf { it.isNotBlank() }
             return UpdateInfo(
                 version = version,
                 versionCode = 0,
                 title = json.optString("name").ifBlank { "普院生活 $version" },
                 notes = notes,
-                pageUrl = panLink ?: json.optString("html_url"),
+                pageUrl = panLink ?: htmlUrl.orEmpty(),
                 apkUrl = if (panLink != null) null
                 else asset?.optString("browser_download_url")?.takeIf { it.isNotBlank() },
                 sha256 = digest.removePrefix("sha256:").takeIf { it.length == 64 },
@@ -216,6 +242,8 @@ class UpdateChecker(
                 // 要强制更新就改用自建清单，用 minSupportedVersionCode 表达。
                 force = false,
                 newer = isNewerThan(0, version, currentVersionCode, currentVersion),
+                githubUrl = htmlUrl,
+                panUrl = panLink,
             )
         }
 

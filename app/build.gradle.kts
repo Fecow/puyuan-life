@@ -38,6 +38,12 @@ android {
         val githubRepo = providers.gradleProperty("puyuan.githubRepo").getOrElse("")
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
 
+        // 内置网盘分享页：国内下 GitHub 的包基本不通，所以更新弹窗除了 GitHub
+        // 还要给一条网盘路。Release 说明里写了链接就用说明里的，没写用这里的兜底。
+        // 换网盘只需改 gradle.properties 的 puyuan.panUrl 再出包。
+        val panUrl = providers.gradleProperty("puyuan.panUrl").getOrElse("")
+        buildConfigField("String", "PAN_URL", "\"$panUrl\"")
+
         ndk {
             // debug 保留 x86_64 以便跑模拟器；release 只发 arm64-v8a 真机包。
             // （不能和 splits.abi 同时配置，AGP 会直接报冲突，所以这里按 task 名动态选。）

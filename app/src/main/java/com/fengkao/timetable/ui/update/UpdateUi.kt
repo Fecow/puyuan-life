@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +56,7 @@ fun UpdateDialog(
     progress: Int = 0,
     error: String? = null,
 ) {
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = { if (!downloading) onLater() },
         containerColor = CardWhite,
@@ -72,60 +74,86 @@ fun UpdateDialog(
             }
         },
         text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                if (info.notes.isNotBlank()) {
-                    // Release 正文是 Markdown 原文，这里按纯文本展示：# 和小节标题原样保留，
-                    // 比硬塞一个 Markdown 渲染器稳，字数也不多。
-                    Text(cleanNotes(info.notes), color = InkMid, fontSize = 13.sp, lineHeight = 20.sp)
-                } else {
-                    Text("这个版本带来了一些改进与修复。", color = InkMid, fontSize = 13.sp)
-                }
+            Column {
+                // 只有「更新说明」这一块滚动。渠道按钮必须常驻可见，
+                // 说明写长了会把它们顶到滚动区外面，用户以为没得选。
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                    if (info.notes.isNotBlank()) {
+                        // Release 正文是 Markdown 原文，这里按纯文本展示：# 和小节标题原样保留，
+                        // 比硬塞一个 Markdown 渲染器稳，字数也不多。
+                        Text(cleanNotes(info.notes), color = InkMid, fontSize = 13.sp, lineHeight = 20.sp)
+                    } else {
+                        Text("这个版本带来了一些改进与修复。", color = InkMid, fontSize = 13.sp)
+                    }
 
-                if (downloading) {
-                    Spacer(Modifier.padding(top = 10.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(BrandGreenSoft),
-                    ) {
+                    if (downloading) {
+                        Spacer(Modifier.padding(top = 10.dp))
                         Box(
                             Modifier
-                                .fillMaxWidth(progress.coerceIn(0, 100) / 100f)
+                                .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(BrandGreen),
+                                .background(BrandGreenSoft),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(progress.coerceIn(0, 100) / 100f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(BrandGreen),
+                            )
+                        }
+                        Text(
+                            if (progress > 0) "正在下载 $progress%" else "正在连接…",
+                            color = InkGray,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    Text(
-                        if (progress > 0) "正在下载 $progress%" else "正在连接…",
-                        color = InkGray,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+
+                    error?.let {
+                        Spacer(Modifier.padding(top = 10.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 18.sp)
+                    }
                 }
 
-                error?.let {
-                    Spacer(Modifier.padding(top = 10.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 18.sp)
-                }
-
-                if (info.force) {
-                    Spacer(Modifier.padding(top = 10.dp))
-                    Text("这个版本已停止支持，更新后才能继续正常使用。", color = InkMid, fontSize = 12.sp)
+                // 下载方式：GitHub 和网盘都摆出来，用户自己挑。
+                // 国内直连 GitHub 的资产基本下不动，但有人手上有梯子；
+                // 替他选一个，总会有一半人点进去卡住。
+                if (info.panUrl != null || info.githubUrl != null) {
+                    Spacer(Modifier.padding(top = 12.dp))
+                    Text("下载方式", color = InkGray, fontSize = 11.sp)
+                    Spacer(Modifier.padding(top = 6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        info.panUrl?.let { url ->
+                            ChannelChip("夸克网盘", enabled = !downloading) { openUrl(context, url) }
+                        }
+                        info.githubUrl?.let { url ->
+                            ChannelChip("GitHub", enabled = !downloading) { openUrl(context, url) }
+                        }
+                    }
+                    if (info.panUrl != null && info.githubUrl != null) {
+                        Spacer(Modifier.padding(top = 6.dp))
+                        Text(
+                            "夸克国内直接能开；GitHub 需要能访问外网。两个装的都是同一个包。",
+                            color = InkGray,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onInstall, enabled = !downloading) {
+            TextButton(
+                onClick = if (info.apkUrl != null) onInstall else onLater,
+                enabled = !downloading,
+            ) {
                 Text(
                     when {
                         downloading -> "下载中 $progress%"
                         info.apkUrl != null -> "下载并安装"
-                        // 说明里带了网盘链接时，按钮如实写出去哪下，别让人以为是应用内下载
-                        info.pageUrl.contains("quark") || info.pageUrl.contains("alipan") -> "去网盘下载"
-                        else -> "打开发布页"
+                        else -> "知道了"
                     },
                     color = if (downloading) InkGray else BrandGreen,
                     fontSize = 14.sp,
@@ -138,14 +166,39 @@ fun UpdateDialog(
                 TextButton(onClick = onLater, enabled = !downloading) {
                     Text("以后再说", color = InkGray, fontSize = 13.sp)
                 }
-                if (!info.force) {
-                    TextButton(onClick = onSkipVersion, enabled = !downloading) {
+                // 更新永远是可选的：不给「不再提示」的出口，等于逼人二选一。
+                // 清单里的 force 字段还在，但只是给将来留的位置，界面不据此锁人。
+                if (!downloading) {
+                    TextButton(onClick = onSkipVersion) {
                         Text("不再提示", color = InkGray, fontSize = 13.sp)
                     }
                 }
             }
         },
     )
+}
+
+/**
+ * 更新弹窗里的下载渠道按钮。两个渠道并列摆出来，点哪个走哪个，
+ * 不做默认选择——国内 GitHub 下不动、校园网又可能屏蔽网盘，只有用户自己知道该走哪条。
+ */
+@Composable
+private fun ChannelChip(label: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) BrandGreenSoft else BrandGreenSoft.copy(alpha = 0.4f)),
+    ) {
+        Text(
+            label,
+            color = if (enabled) BrandGreen else InkGray,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }
 
 /** 13561359 -> "12.9 MB"，只用于弹窗上的体量提示。 */
@@ -217,10 +270,16 @@ fun UpdateRow(
 
 /** 兜底出口：没有 APK 直链时打开发布页，交给浏览器处理。 */
 fun openUpdatePage(context: android.content.Context, info: UpdateInfo) {
-    val url = info.apkUrl ?: info.pageUrl
+    openUrl(context, info.apkUrl ?: info.pageUrl)
+}
+
+/** 用系统浏览器打开一个地址。所有「去下载」的出口都走这里，保证行为一致。 */
+internal fun openUrl(context: android.content.Context, url: String) {
     if (url.isBlank()) return
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }
 
