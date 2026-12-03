@@ -1,48 +1,48 @@
-# 截图与演示数据说明
+# 截图说明
 
-截图采集日期：2026-10-24。运行环境为可见的 Android 15 模拟器，屏幕 1080×2400，桌面为 Launcher3。除课程表、学习通通知、课程笔记与画布排课这一组外，其余截图采集于 2026-10-07。
+README 中的界面截图全部来自**真机**（一加 Ace 5 / Android 16），用 `adb exec-out screencap -p` 直接取帧，再对个人信息系统性打码。不使用模拟器、不拼接界面、不替换文案。
 
-所有功能截图来自独立的 `com.fengkao.timetable.demo` 演示安装包，复用正式应用界面。演示包移除了联网权限，不读取正式应用的私有目录，也没有真实短信、登录或设备控制操作。部分图片来自历史版本，当前功能入口与说明以 [README](../README.md) 为准。
+## 打码范围
 
-## 虚构数据
+公开截图遵循一条原则：只露出「功能长什么样」，不露出「是谁的数据」。
 
-- 姓名：演示同学；学号：DEMO-STUDENT；学院、专业与班级均带有示例或演示标记。
-- 课程：高等数学、大学英语、程序设计基础等示例课程，教师使用示例教师甲、乙等称呼。
-- 饮水设备：DEMO-WATER 系列示例编号。
-- 余额：20.00 元演示余额，不属于真实账户。
-- 课程异动、课程分类、重复事务和课表统计均由虚构课表生成。
+| 打码 | 保留 |
+| --- | --- |
+| 姓名、学号、头像 | 课程名、教师名、教室名 |
+| 手机号（中间四位） | 楼栋、时间段、节次 |
+| 成绩单里的总分与排名 | 单科成绩构成（平时 / 期末 / 总评） |
+| 账户余额的具体金额 | 折线图形状与账单条数 |
+| 通知正文里的具体人名 | 通知类型与课程归属 |
 
-状态栏采用 Android 的截图演示模式。功能截图是模拟器直接截图，没有覆盖真实姓名、替换文字或拼接功能画面。
+教师姓名与课程名属于公开的教学信息，不单独打码；涉及具体到个人的评语、私信、点名结果一律不截。
+
+## 采集方式
+
+```bash
+adb exec-out screencap -p > schedule.png
+```
+
+或先用 `adb shell uiautomator dump` 取到目标控件的 `bounds` 再点，不要按截图比例估坐标（这台机器底部导航在 y≈2200）。
 
 ## 界面清单
 
-| 功能 | 图片 |
+| 功能 | 文件 |
 | --- | --- |
-| 首次设置 | welcome.png、welcome-preferences.png |
-| 教务登录 | login.png |
-| 周课表、详情 | schedule.png、course-detail.png |
-| 学习通通知中心 | notice-center.png、notice-change.png、notice-raw.png、notice-done.png |
-| 课程笔记与提醒 | course-notes.png、note-remind.png |
-| 切周、搜索、添加与管理课程 | week-selection.png、course-search.png、add-course.png、course-management.png、course-menu.png |
-| 异动与统计 | insights.png、statistics.png、course-types.png、health-stats.png、free-time.png |
-| 喝水登录、默认设备与管理 | water-login.png、water.png、water-devices.png |
-| 我的与账户管理 | profile.png、service-accounts.png |
-| 课表、学期、作息、同步设置 | schedule-settings.png、term-settings.png、period-settings.png、sync-settings.png |
-| 关于与版本 | about.png |
-| 深色主题 | schedule-dark.png |
-| 组件状态 | widget-soon.png、widget-active.png、widget-idle.png |
-| Launcher3 实际桌面组件 | widget-desktop.png |
+| 周课表 | `schedule.png` |
+| 课表深色模式 | `schedule-dark.png` |
+| 服务页（洗澡 / 洗衣入口） | `service.png` |
+| 洗澡主页（开关水、余额、用水计时） | `shower.png` |
+| 用水统计（折线图与流水） | `shower-stats.png` |
+| 洗衣下单（机型与价目） | `wash.png` |
+| 成绩查询（展开分项） | `grades.png` |
+| 空闲教室（多节次组合查询） | `classrooms.png` |
+| 班级课表查询（四级级联） | `class-table.png` |
+| 学习通通知中心 | `notices.png` |
+| 我的页面 | `profile.png` |
+| 桌面小组件（2×2 与 4×2） | `widget.png` |
 
-图片均位于 [screenshots](screenshots/) 目录。
+图片统一放在 `docs/screenshots/`，宽度 1080 左右，PNG 格式。README 用相对路径引用。
 
-## Widget 比例验证
+## 旧图说明
 
-组件状态图来自应用内标准比例预览，使用与桌面相同的 RemoteViews 渲染。2×2 预览为 1:1，4×2 预览为 2:1。应用自带的组件选择器预览图也由这些虚构课程画面裁切生成，不使用个人课表。
-
-实际桌面截图是在 Launcher3 内真正放入两种演示组件后采集的。该启动器的 5×5 网格单元偏高；Android 12 及以上在异常偏高区域限制卡片高度，使卡片不再填满过高的宿主范围。启动器仍保留原有网格占位。横竖屏宽度选取和异常高度处理有单元测试覆盖。
-
-模拟器截图只能验证界面、布局与演示状态。现场平台短信、订单结算和设备出水仍需要相应账户与真实设备验证。
-
-## 2026-10-24 更新
-
-本轮重采课程表首页、画布排课与课程详情，并新增学习通通知中心（待办、课表异动、通知原文、已完成）与课程笔记（编辑页、自定义提醒）截图。演示数据包含 11 门示例课程、42 条虚构学习通通知与几条课程笔记，用于展示待办归并、异动识别与提醒设置。通知中的课程、作业与教师名称均为虚构。
+`docs/screenshots/` 里若存在与本清单不一致的文件，均为上游项目（泥石 / 有梧）的历史截图，与本项目界面不符，README 不引用。替换时应一并删除，避免读者误认为本项目界面。
