@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      普洱学院教务的登录链路里，正方在 CAS 换票后会回落到 http 地址
+      （jziotlogin -> ticketlogin 这两跳），Android 在 targetSdk >= 28 时默认禁止明文，
+      表现为 "CLEARTEXT communication to jwxt.peu.edu.cn not permitted by network security policy"。
+      这里只对教务的两个域名放行明文，其余域名仍保持默认的「仅 HTTPS」。
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">jwxt.peu.edu.cn</domain>
+        <domain includeSubdomains="true">authserver.peu.edu.cn</domain>
+    </domain-config>
+</network-security-config>

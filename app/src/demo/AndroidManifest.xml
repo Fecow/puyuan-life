@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- 演示构建只渲染本地示例数据：不能联网、不能连蓝牙设备，也不可能触发扣费。 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" tools:node="remove" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="remove" />
+    <application>
+        <activity android:name=".widget.ServiceWidgetPreviewActivity" android:exported="true" tools:replace="android:exported" />
+        <activity android:name=".widget.WidgetPreviewActivity" android:exported="true" tools:replace="android:exported" />
+        <activity android:name=".demo.DemoActivity" android:exported="true" android:label="普院生活 · 演示" android:theme="@style/Theme.Timetable" />
+    </application>
+</manifest>
