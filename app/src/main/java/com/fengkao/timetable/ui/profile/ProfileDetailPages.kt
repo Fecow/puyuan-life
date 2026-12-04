@@ -158,8 +158,24 @@ internal fun AboutPage(
             if (found != null) onOpenUpdate(found) else onCheckUpdate()
         },
     )
-    SettingsSection { SettingsItem("开源许可", Icons.Outlined.Description, onClick = openLicenses) }
-    SettingsHint("课表数据来自新版正方教务系统。教务凭据仅保存在本机，课表同步直连学校；喝水与洗衣登录分别连接对应校园服务。")
+    // 仓库地址从构建配置里取，不写死：换个 fork 重新出包，这一行自动跟着变。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repoUrl = BuildConfig.GITHUB_REPO
+        .takeIf { it.isNotBlank() }
+        ?.let { "https://github.com/$it" }
+
+    SettingsSection {
+        SettingsItem("开源许可", Icons.Outlined.Description, onClick = openLicenses, divider = repoUrl != null)
+        if (repoUrl != null) {
+            SettingsItem(
+                "前往 GitHub 仓库",
+                Icons.Outlined.OpenInNew,
+                "源码、更新日志与问题反馈",
+                onClick = { com.fengkao.timetable.ui.update.openUrl(context, repoUrl) },
+            )
+        }
+    }
+    SettingsHint("课表与成绩来自学校教务系统。教务、洗澡、洗衣的账号密码只保存在本机，同步直连学校服务，不经过任何第三方服务器。")
 }
 
 @Composable
