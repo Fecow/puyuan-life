@@ -22,8 +22,8 @@ android {
         // 1.0.0 → 10000，1.0.1 → 10001，1.2.3 → 10203。
         // Android 只认 versionCode 判断能否覆盖安装，它不递增时装新包会被系统拒绝。
         // 发布脚本 tools/release.sh 会同时改这两行。
-        versionCode = 10012
-        versionName = "1.0.12"
+        versionCode = 10014
+        versionName = "1.0.14"
         manifestPlaceholders["appName"] = "普院生活"
 
         // 自建更新源。留空则客户端跳过自动检查（手动检查会提示未配置），
