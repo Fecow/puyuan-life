@@ -22,8 +22,8 @@ android {
         // 1.0.0 → 10000，1.0.1 → 10001，1.2.3 → 10203。
         // Android 只认 versionCode 判断能否覆盖安装，它不递增时装新包会被系统拒绝。
         // 发布脚本 tools/release.sh 会同时改这两行。
-        versionCode = 10011
-        versionName = "1.0.11"
+        versionCode = 10012
+        versionName = "1.0.12"
         manifestPlaceholders["appName"] = "普院生活"
 
         // 自建更新源。留空则客户端跳过自动检查（手动检查会提示未配置），
@@ -44,9 +44,14 @@ android {
         val panUrl = providers.gradleProperty("puyuan.panUrl").getOrElse("")
         buildConfigField("String", "PAN_URL", "\"$panUrl\"")
 
-        // 友盟统计 AppKey。去 https://www.umeng.com 创建 Android 应用后拿到，
-        // 写进 gradle.properties 的 puyuan.umengAppKey。留空 = 不启用统计（可正常构建）。
-        val umengAppKey = providers.gradleProperty("puyuan.umengAppKey").getOrElse("")
+        // 友盟统计 AppKey。优先读 local.properties（该文件不进仓库，避免公开后被人拿你的
+        // AppKey 刷数据），没有才回落到 gradle.properties。留空 = 完全不启用统计。
+        val umengLocal = Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.exists()) runCatching { f.inputStream().use { stream -> load(stream) } }
+        }
+        val umengAppKey = umengLocal.getProperty("puyuan.umengAppKey")?.takeIf { it.isNotBlank() }
+            ?: providers.gradleProperty("puyuan.umengAppKey").getOrElse("")
         buildConfigField("String", "UMENG_APPKEY", "\"$umengAppKey\"")
 
         ndk {
@@ -179,4 +184,6 @@ dependencies {
     // AppKey 留空时不初始化、不上报，等于完全关闭统计。
     implementation("com.umeng.umsdk:common:9.9.10")
     implementation("com.umeng.umsdk:asms:1.8.7")
+    // U-APM：崩溃与 ANR 采集。接上 common 后无需额外初始化调用，混淆规则必须补齐。
+    implementation("com.umeng.umsdk:apm:2.1.0")
 }

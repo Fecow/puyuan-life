@@ -38,3 +38,7 @@
 -keep public class com.fengkao.timetable.R$* {
     public static final int *;
 }
+
+# U-APM 崩溃采集（官方要求 com.uc / com.efs，漏了 Native/ANR 收不到）
+-keep class com.uc.** { *; }
+-keep class com.efs.** { *; }
