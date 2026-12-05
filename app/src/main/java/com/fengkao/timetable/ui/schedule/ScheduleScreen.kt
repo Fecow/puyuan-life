@@ -112,7 +112,8 @@ import com.fengkao.timetable.ui.theme.GlassSurfaceColor
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
-import com.fengkao.timetable.ui.theme.appBackground
+import com.fengkao.timetable.ui.background.BackdropScrim
+import com.fengkao.timetable.ui.background.appBackdrop
 import com.fengkao.timetable.ui.theme.brandGradient
 import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.paletteFor
@@ -268,7 +269,10 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     Column(
         Modifier
             .fillMaxSize()
-            .background(appBackground())
+            // 水彩底图：直接画在根容器的绘制阶段，铺满整屏并与页面同尺寸，
+            // 不用 Box + Image 分层（那套在嵌套容器里只铺到顶部一条）。
+            // 顶部只有「第 N 周」14sp 与卡片，遮罩取 WeekHeader 这一档。
+            .appBackdrop(BackdropScrim.WeekHeader)
             .statusBarsPadding()
     ) {
         if (arrange == null) {

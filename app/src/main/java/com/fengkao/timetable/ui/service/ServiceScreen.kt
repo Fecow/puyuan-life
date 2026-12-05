@@ -50,7 +50,8 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.IsDark
-import com.fengkao.timetable.ui.theme.appBackground
+import com.fengkao.timetable.ui.background.BackdropScrim
+import com.fengkao.timetable.ui.background.appBackdrop
 import com.fengkao.timetable.ui.wash.WashScreen
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.kyant.backdrop.Backdrop
@@ -76,7 +77,10 @@ fun ServiceScreen(
 ) {
     val backdrop = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(appBackground()))
+        // 水彩底图放在最底层，子页（ShowerScreen / WashScreen 的 embedded 形态）
+        // 不再铺不透明底色，图才能整块透出来。
+        // 顶部是 34sp「校园服务」，遮罩两头都带一点，取 LargeTitle。
+        Box(Modifier.fillMaxSize().appBackdrop(BackdropScrim.LargeTitle))
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Text(
                 "校园服务",
