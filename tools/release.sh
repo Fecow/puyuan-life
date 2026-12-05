@@ -19,11 +19,23 @@ APK_SRC="app/build/outputs/apk/release/app-release.apk"
 OUT_DIR="release"
 UPLOAD_GITHUB=0
 NEW_VERSION=""
+NEW_CODE_OVERRIDE=""
+DRY_RUN=0
 
-for arg in "$@"; do
-  case "$arg" in
-    --github) UPLOAD_GITHUB=1 ;;
-    *) NEW_VERSION="$arg" ;;
+# 参数：
+#   1.2.3               位置参数，版本名
+#   --code 20000        单独指定 versionCode（版本名与版本码解耦时用）
+#   --github            出包后传 GitHub Release
+#   --dry-run           只打印将要做什么，不改文件、不构建
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --github) UPLOAD_GITHUB=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --code)
+      if [[ -z "${2:-}" ]]; then echo "--code 后面要跟数字，例如 --code 20000" >&2; exit 1; fi
+      NEW_CODE_OVERRIDE="$2"; shift 2 ;;
+    --code=*) NEW_CODE_OVERRIDE="${1#*=}"; shift ;;
+    *) NEW_VERSION="$1"; shift ;;
   esac
 done
 
@@ -37,12 +49,33 @@ if [[ -n "$NEW_VERSION" ]]; then
     exit 1
   fi
   IFS='.' read -r MAJOR MINOR PATCH <<< "$NEW_VERSION"
-  NEW_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+
+  # 默认按「主×10000 + 次×100 + 修订」推导；用 --code 时以指定值为准。
+  # 场景：对外想叫 1.0.0，但机器上已经装过 1.0.11（10011），
+  # 这时必须让 versionCode 继续往上走，否则 Android 拒绝覆盖安装。
+  if [[ -n "$NEW_CODE_OVERRIDE" ]]; then
+    if ! [[ "$NEW_CODE_OVERRIDE" =~ ^[0-9]+$ ]]; then
+      echo "--code 必须是纯数字，收到：$NEW_CODE_OVERRIDE" >&2
+      exit 1
+    fi
+    NEW_CODE="$NEW_CODE_OVERRIDE"
+  else
+    NEW_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+  fi
 
   OLD_CODE=$(grep -oP 'versionCode = \K[0-9]+' "$GRADLE_FILE" | head -1)
   if (( NEW_CODE <= OLD_CODE )); then
     echo "versionCode 必须递增：当前 $OLD_CODE，新版本 $NEW_VERSION 算出 $NEW_CODE" >&2
+    echo "如果只是想换 versionName（例如对外叫 1.0.0），用 --code 显式指定一个更大的值：" >&2
+    echo "  tools/release.sh $NEW_VERSION --code $(( OLD_CODE + 100 ))" >&2
     exit 1
+  fi
+
+  if (( DRY_RUN )); then
+    echo "（dry-run）versionName：$(grep -oP 'versionName = \"\K[^\"]+' "$GRADLE_FILE" | head -1) → $NEW_VERSION"
+    echo "（dry-run）versionCode：$OLD_CODE → $NEW_CODE"
+    echo "（dry-run）未修改任何文件，也未构建。"
+    exit 0
   fi
 
   sed -i "s/^\(\s*\)versionCode = [0-9]\+/\1versionCode = $NEW_CODE/" "$GRADLE_FILE"
