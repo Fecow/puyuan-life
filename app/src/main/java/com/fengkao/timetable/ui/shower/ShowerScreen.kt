@@ -120,7 +120,7 @@ private fun ShowerContent(model: ShowerViewModel, embedded: Boolean) {
         managing -> listOf("shower", "devices")
         else -> listOf("shower")
     }
-    PageStack(pages, { managing = false; usageOpen = false }) { page ->
+    PageStack(pages, { managing = false; usageOpen = false }, transparent = embedded) { page ->
         holder.SaveableStateProvider(page) {
             if (page == "usage") {
                 ShowerUsagePage(s, model, { usageOpen = false }, embedded)

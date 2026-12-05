@@ -22,9 +22,16 @@ val LocalPageActive = staticCompositionLocalOf { true }
 
 enum class PageMotion { STANDARD, WELCOME }
 
-/** 普通返回横向退场；启用预测性返回时预览真实父页面。 */
+/**
+ * 普通返回横向退场；启用预测性返回时预览真实父页面。
+ *
+ * @param transparent 不铺纯色底。作为「服务页」的内嵌子页时用：
+ *                    外层已经画了水彩底图，这里再铺一层纯色会把图整块盖掉，
+ *                    界面上表现为水彩只露到标题那一条。
+ */
 @Composable
 fun PageStack(stack: List<String>, onBack: () -> Unit, motion: PageMotion = PageMotion.STANDARD,
+    transparent: Boolean = false,
     content: @Composable (String) -> Unit) {
     val enabled = LocalPageActive.current && stack.size > 1
     val predictive = LocalPredictiveBack.current
@@ -52,7 +59,10 @@ fun PageStack(stack: List<String>, onBack: () -> Unit, motion: PageMotion = Page
             progress.snapTo(0f)
         }
     }
-    Box(Modifier.fillMaxSize().background(appBackground())) {
+    Box(
+        Modifier.fillMaxSize()
+            .then(if (transparent) Modifier else Modifier.background(appBackground()))
+    ) {
         if (preview && stack.size > 1) Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = .55f + progress.value * .45f
             scaleX = .97f + progress.value * .03f; scaleY = scaleX
