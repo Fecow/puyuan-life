@@ -55,6 +55,9 @@ class TimetableApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // 友盟只做预初始化：这一步不采集、不上报，符合「同意隐私政策前不得初始化」。
+        // 真正的 init 在用户点「同意」之后（见 AppRoot 的 PrivacyGate）。
+        com.fengkao.timetable.data.analytics.Analytics.preInit(this)
         // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
         // 读的是几十条的小 JSON，仍放后台线程，避免拖慢冷启动首帧
         Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()

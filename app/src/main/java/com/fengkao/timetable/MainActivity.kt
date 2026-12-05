@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.ui.MainScaffold
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.login.FetchProgressScreen
 import com.fengkao.timetable.ui.login.LoginScreen
+import com.fengkao.timetable.ui.privacy.PrivacyConsentScreen
 import com.fengkao.timetable.ui.theme.SageBg
 import com.fengkao.timetable.ui.theme.TimetableTheme
 import com.fengkao.timetable.ui.welcome.WelcomeScreen
@@ -76,11 +79,22 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(viewModel: MainViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // 已经同意过隐私政策的话，每次冷启动补一次 init（友盟要求，重复调用安全）。
+    // 关掉「匿名使用统计」就不会再 init，也就不会再上报。
+    LaunchedEffect(state.settings.privacyAccepted, state.settings.analyticsEnabled) {
+        if (state.settings.privacyAccepted && state.settings.analyticsEnabled) {
+            com.fengkao.timetable.data.analytics.Analytics.start(context)
+        }
+    }
     when {
         !state.bootstrapped -> Box(
             Modifier.fillMaxSize().background(SageBg),
             contentAlignment = Alignment.Center,
         ) { CircularProgressIndicator(color = com.fengkao.timetable.ui.theme.BrandGreen) }
+
+        // 合规门：同意之前挡住，统计 SDK 不初始化、不上报
+        !state.settings.privacyAccepted -> PrivacyConsentScreen(onAccept = viewModel::acceptPrivacy)
 
         !state.settings.welcomeCompleted -> WelcomeScreen(viewModel)
 

@@ -44,6 +44,11 @@ android {
         val panUrl = providers.gradleProperty("puyuan.panUrl").getOrElse("")
         buildConfigField("String", "PAN_URL", "\"$panUrl\"")
 
+        // 友盟统计 AppKey。去 https://www.umeng.com 创建 Android 应用后拿到，
+        // 写进 gradle.properties 的 puyuan.umengAppKey。留空 = 不启用统计（可正常构建）。
+        val umengAppKey = providers.gradleProperty("puyuan.umengAppKey").getOrElse("")
+        buildConfigField("String", "UMENG_APPKEY", "\"$umengAppKey\"")
+
         ndk {
             // debug 保留 x86_64 以便跑模拟器；release 只发 arm64-v8a 真机包。
             // （不能和 splits.abi 同时配置，AGP 会直接报冲突，所以这里按 task 名动态选。）
@@ -168,4 +173,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.json.test)
+
+    // 友盟统计（U-App）：只用来数「有多少人在用 / 日活 / 版本分布」。
+    // 合规硬约束：用户同意隐私政策前只调 preInit（不采集任何信息），同意后才 init。
+    // AppKey 留空时不初始化、不上报，等于完全关闭统计。
+    implementation("com.umeng.umsdk:common:9.9.10")
+    implementation("com.umeng.umsdk:asms:1.8.7")
 }

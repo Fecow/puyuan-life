@@ -23,3 +23,18 @@
 -dontwarn retrofit2.**
 -dontwarn okhttp3.**
 -dontwarn javax.annotation.**
+
+# 友盟统计 SDK（官方要求，漏了会在 release 包里静默失效）
+-keep class com.umeng.** {*;}
+-keep class org.repackage.** {*;}
+-keepclassmembers class * {
+    public <init> (org.json.JSONObject);
+}
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+# SDK 通过反射读 R 常量，混淆会把字段删掉
+-keep public class com.fengkao.timetable.R$* {
+    public static final int *;
+}

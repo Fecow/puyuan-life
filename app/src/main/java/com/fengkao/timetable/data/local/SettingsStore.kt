@@ -62,6 +62,10 @@ data class AppSettings(
     val tuitionFee: Int = 4500,
     /** 用户是否手动改过总学费。改过就以用户为准，不再用专业名自动匹配的值覆盖 */
     val tuitionFeeCustom: Boolean = false,
+    /** 是否已同意隐私政策。未同意时不得初始化统计 SDK（友盟合规要求），也不采集任何设备信息 */
+    val privacyAccepted: Boolean = false,
+    /** 匿名使用统计开关。默认开；关掉后不再上报（下次冷启动不再初始化 SDK） */
+    val analyticsEnabled: Boolean = true,
     /** 用户手动添加的课程（本地，与教务课表合并显示） */
     val customCourses: List<com.fengkao.timetable.data.model.CustomCourse> = emptyList(),
     /** 统计页「空闲时间块分析」：用户手动添加的每周重复事务占用 */
@@ -132,6 +136,8 @@ class SettingsStore(private val context: Context) {
         val courseMeta = stringPreferencesKey("course_meta_json")
         val tuitionFee = intPreferencesKey("tuition_fee")
         val tuitionFeeCustom = booleanPreferencesKey("tuition_fee_custom")
+        val privacyAccepted = booleanPreferencesKey("privacy_accepted")
+        val analyticsEnabled = booleanPreferencesKey("analytics_enabled")
         val customCourses = stringPreferencesKey("custom_courses_json")
         val busyBlocks = stringPreferencesKey("busy_blocks_json")
         val skippedUpdateVersion = stringPreferencesKey("skipped_update_version")
@@ -183,6 +189,8 @@ class SettingsStore(private val context: Context) {
                 ?: emptyMap(),
             tuitionFee = p[Keys.tuitionFee] ?: 4500,
             tuitionFeeCustom = p[Keys.tuitionFeeCustom] ?: false,
+            privacyAccepted = p[Keys.privacyAccepted] ?: false,
+            analyticsEnabled = p[Keys.analyticsEnabled] ?: true,
             customCourses = p[Keys.customCourses]
                 ?.let { raw ->
                     runCatching {
@@ -365,6 +373,16 @@ class SettingsStore(private val context: Context) {
     suspend fun setTuitionFee(fee: Int) = context.dataStore.edit {
         it[Keys.tuitionFee] = fee.coerceIn(0, 1_000_000)
         it[Keys.tuitionFeeCustom] = true
+    }
+
+    /** 记录隐私政策是否已同意。同意后统计 SDK 才能初始化 */
+    suspend fun setPrivacyAccepted(accepted: Boolean) = context.dataStore.edit {
+        it[Keys.privacyAccepted] = accepted
+    }
+
+    /** 匿名使用统计开关。关掉后下次冷启动不再初始化统计 SDK */
+    suspend fun setAnalyticsEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.analyticsEnabled] = enabled
     }
 
     /** 设置事务占用列表（空闲时间块分析用；空列表则清除 key） */

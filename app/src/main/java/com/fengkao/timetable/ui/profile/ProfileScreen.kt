@@ -194,6 +194,11 @@ fun ProfileScreen(
                     SettingsSection {
                         SettingsItem("外观", Icons.Outlined.DarkMode, value = ThemeMode.of(s.themeMode).label,
                             divider = true) { editor = "theme" }
+                        SettingsSwitchItem(
+                            "匿名使用统计", Icons.Outlined.Insights,
+                            "只统计有多少人在用、哪些版本在用；关闭后不再上报", s.analyticsEnabled,
+                            viewModel::setAnalyticsEnabled, divider = true,
+                        )
                         SettingsItem("欢迎与初次设置", Icons.Outlined.WavingHand,
                             "账户连接、课表偏好", divider = true, onClick = viewModel::reopenWelcome)
                         SettingsItem("高级设置", Icons.Outlined.Settings) { go(ProfilePage.ADVANCED) }

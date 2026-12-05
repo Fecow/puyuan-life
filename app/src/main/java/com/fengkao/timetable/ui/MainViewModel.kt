@@ -727,6 +727,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         reloadSettings()
     }
 
+    /** 首次启动点了「同意并继续」：记标记、启动统计（友盟要求同意后才能 init） */
+    fun acceptPrivacy() = viewModelScope.launch {
+        container.settings.setPrivacyAccepted(true)
+        com.fengkao.timetable.data.analytics.Analytics.start(getApplication())
+        reloadSettings()
+    }
+
+    /** 「应用设置 → 匿名使用统计」开关 */
+    fun setAnalyticsEnabled(enabled: Boolean) = viewModelScope.launch {
+        container.settings.setAnalyticsEnabled(enabled)
+        if (enabled) com.fengkao.timetable.data.analytics.Analytics.start(getApplication())
+        reloadSettings()
+    }
+
     /** 添加用户手动课程（本地存储，与教务课表合并显示） */
     fun addCustomCourse(c: com.fengkao.timetable.data.model.CustomCourse) = viewModelScope.launch {
         container.settings.addCustomCourse(c)
