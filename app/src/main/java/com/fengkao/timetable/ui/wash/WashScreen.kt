@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -262,9 +263,10 @@ private fun DeviceCard(state: WashUiState, model: WashViewModel) {
                 model.selectModel(item.id)
             }
         }
+        LiquidSection(state, model)
         Spacer(Modifier.height(12.dp))
         ServiceActionButton(
-            label = state.selectedModel?.let { "下单并支付 ¥${money(it.basePrice)}" } ?: "请选择模式",
+            label = state.selectedModel?.let { "下单并支付 ¥${money(state.totalPrice)}" } ?: "请选择模式",
             icon = Icons.Outlined.Alarm,
             enabled = !state.busy && state.selectedModel != null,
             busy = state.busy,
@@ -273,6 +275,80 @@ private fun DeviceCard(state: WashUiState, model: WashViewModel) {
         Spacer(Modifier.height(6.dp))
         Text("下单后请在 3 分钟内完成支付，超时机器会自动释放。", color = InkGray, fontSize = 11.sp)
     }
+}
+
+/**
+ * 加购：洗衣液 / 除菌液。
+ *
+ * 只能从 `program/info` 拿到（`devices/{id}` 不返回），而且是**按机型**给的：
+ * 单脱水整条为空，普通洗 / 小件洗 / 超强洗各有两个选项。换模式时 ViewModel 会重算勾选。
+ */
+@Composable
+private fun LiquidSection(state: WashUiState, model: WashViewModel) {
+    val features = state.liquidFeatures
+    if (features.isEmpty()) return
+
+    Spacer(Modifier.height(14.dp))
+    Text("加购", color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Text(
+        "洗衣液 / 除菌液单独计费，不加就不收。",
+        color = InkGray, fontSize = 11.sp,
+        modifier = Modifier.padding(top = 2.dp),
+    )
+    features.forEach { feature ->
+        Spacer(Modifier.height(10.dp))
+        Text(
+            feature.name.ifBlank { feature.key },
+            color = InkMid, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 门店强制要求的项不给「不加」，否则下单会被服务端拒掉
+            if (!state.forced(feature.key)) {
+                LiquidChip(
+                    label = "不加",
+                    selected = state.selectedLiquids[feature.key] == null,
+                    enabled = !state.busy,
+                    onClick = { model.toggleLiquid(feature.key, 0) },
+                )
+            }
+            feature.chooseableOptions.forEach { option ->
+                LiquidChip(
+                    label = "${option.name.ifBlank { "标准量" }} ¥${money(option.priceYuan)}",
+                    selected = state.selectedLiquids[feature.key] == option.id,
+                    enabled = !state.busy,
+                    onClick = { model.toggleLiquid(feature.key, option.id) },
+                )
+            }
+        }
+    }
+    if (state.liquidPrice > 0) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "加购合计 ¥${money(state.liquidPrice)}",
+            color = ServiceKind.Laundry.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun LiquidChip(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        fontSize = 12.sp,
+        color = if (selected) ServiceKind.Laundry.ink else InkMid,
+        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        modifier = Modifier
+            .background(
+                if (selected) ServiceKind.Laundry.soft else MaterialTheme.colorScheme.surface,
+                RoundedCornerShape(10.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
@@ -323,10 +399,25 @@ private fun OrderCard(order: UjingOrderDetail, state: WashUiState, model: WashVi
             Spacer(Modifier.height(4.dp))
             Text(order.remark, color = InkGray, fontSize = 11.sp)
         }
+        // 加购金额不进 payPrice，是单独一张子单（wp_order），这里要把两项合起来显示
+        if (order.liquidYuan > 0) {
+            Spacer(Modifier.height(6.dp))
+            val names = order.wpOrder?.selectedPrograms.orEmpty()
+                .map { it.name.substringAfter("-", it.name) }
+                .filter { it.isNotBlank() }
+                .joinToString(" + ")
+            Text(
+                listOf(
+                    "洗涤 ¥${money(order.payPrice)}",
+                    "加购 ${names.ifBlank { "洗涤剂" }} ¥${money(order.liquidYuan)}",
+                ).joinToString(" · "),
+                color = InkGray, fontSize = 11.sp,
+            )
+        }
         Spacer(Modifier.height(16.dp))
         if (state.unpaid) {
             ServiceActionButton(
-                label = "去支付宝付款 ¥${money(order.payPrice)}",
+                label = "去支付宝付款 ¥${money(order.totalYuan)}",
                 icon = Icons.Outlined.Alarm,
                 enabled = !state.busy,
                 busy = state.busy,

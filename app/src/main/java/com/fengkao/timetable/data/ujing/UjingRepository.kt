@@ -63,13 +63,36 @@ class UjingRepository(context: Context) {
             ?: throw IOException("没有读取到设备信息")
     }
 
+    /**
+     * 机型级价目 + 加购项。
+     *
+     * `devices/{id}` 不返回 `additionDevices`，加购只能从这里取；
+     * 这里的 `basePrice` 单位是**分**（600 = 6 元），与 `devices/{id}` 的元不同。
+     */
+    suspend fun programInfo(deviceId: String): UjingProgramInfo = withContext(Dispatchers.IO) {
+        call<UjingProgramInfo>(
+            "GET",
+            "api/v1/app/washer/devices/program/info?deviceId=$deviceId",
+            null,
+        ) ?: throw IOException("没有读取到价目信息")
+    }
+
     // ── 订单 ───────────────────────────────────────────────────────────
 
     /**
-     * 建单。实测请求体只有 5 个字段，**没有** washTemperatureId。
-     * 加购（洗衣液/除菌液）的字段名待真实抓包确认，届时在此追加。
+     * 建单。请求体 = 5 个必填字段 + 每个加购项一个平铺键。
+     *
+     * 加购的写法（反编译官方 2.4.18 的 `program.js` + 真实下单验证）：
+     * `{"wp_detergentGearId":1,"wp_disinfectantGearId":4}`，值是选项 id，
+     * **不是** `additionParams` 数组。服务端收到后记进 `wp_order.programs`，
+     * 金额落在 `wp_order.totalPrice`（分），**不会**并进 `payPrice`
+     * （`detergentPrice` 恒为 0，别拿它判断成败）。
      */
-    suspend fun createOrder(detail: UjingDeviceDetail, model: UjingWashModel): UjingCreateOrderData =
+    suspend fun createOrder(
+        detail: UjingDeviceDetail,
+        model: UjingWashModel,
+        liquids: Map<String, Int> = emptyMap(),
+    ): UjingCreateOrderData =
         withContext(Dispatchers.IO) {
             val deviceId = detail.device?.deviceId.orEmpty()
             val storeId = detail.store?.storeId.orEmpty()
@@ -80,6 +103,7 @@ class UjingRepository(context: Context) {
                 put("deviceId", deviceId)
                 put("deviceWashModelId", model.id)
                 put("storeId", storeId)
+                liquids.forEach { (key, optionId) -> put(key, optionId) }
             }
             call<UjingCreateOrderData>("POST", "api/v1/orders/create", gson.toJson(body))
                 ?: throw IOException("下单失败")

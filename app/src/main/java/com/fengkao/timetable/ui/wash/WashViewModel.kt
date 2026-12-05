@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fengkao.timetable.data.ujing.UjingDeviceDetail
+import com.fengkao.timetable.data.ujing.UjingFeature
 import com.fengkao.timetable.data.ujing.UjingOrderDetail
+import com.fengkao.timetable.data.ujing.UjingProgramModel
 import com.fengkao.timetable.data.ujing.UjingRepository
 import com.fengkao.timetable.data.ujing.UjingWashModel
 import kotlinx.coroutines.Job
@@ -33,6 +35,10 @@ data class WashUiState(
     val device: UjingDeviceDetail? = null,
     val models: List<UjingWashModel> = emptyList(),
     val selectedModelId: Int = 0,
+    /** `program/info` 的机型列表。加购项只在这里有，`devices/{id}` 不返回。 */
+    val programModels: List<UjingProgramModel> = emptyList(),
+    /** 已选加购：`wp_detergentGearId` / `wp_disinfectantGearId` → 选项 id。 */
+    val selectedLiquids: Map<String, Int> = emptyMap(),
     /** 当前订单：下单后到洗完这段时间一直有值。 */
     val order: UjingOrderDetail? = null,
     /** 支付宝链接，界面消费一次后由 consumePayUrl 清掉。 */
@@ -46,6 +52,28 @@ data class WashUiState(
 
     /** 已下单但没付钱，界面显示「去支付 / 取消」。 */
     val unpaid: Boolean get() = order?.let { it.payFlag == 0 && it.status == "10" } == true
+
+    /** 当前机型可选的加购项：停用的、没有选项的都滤掉。 */
+    val liquidFeatures: List<UjingFeature>
+        get() = programModels.firstOrNull { it.workModelId == selectedModelId }
+            ?.additionDevices?.washingPartnerFeature.orEmpty()
+            .filter { it.enabled && it.chooseableOptions.isNotEmpty() }
+
+    /** 加购合计，单位元。 */
+    val liquidPrice: Double
+        get() = liquidFeatures.sumOf { feature ->
+            feature.chooseableOptions.firstOrNull { it.id == selectedLiquids[feature.key] }?.priceYuan ?: 0.0
+        }
+
+    /** 下单按钮上的金额：洗涤 + 加购。 */
+    val totalPrice: Double get() = (selectedModel?.basePrice ?: 0.0) + liquidPrice
+
+    /** 门店要求必选的加购项，界面上不给「不加」这个选项。 */
+    fun forced(key: String): Boolean = when (key) {
+        "wp_detergentGearId" -> device?.store?.isForceDetergent == true
+        "wp_disinfectantGearId" -> device?.store?.isForceDisinfectant == true
+        else -> false
+    }
 }
 
 class WashViewModel(app: Application) : AndroidViewModel(app) {
@@ -151,8 +179,12 @@ class WashViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching {
                 val deviceId = repository.scanDeviceId(qrCode)
-                repository.device(deviceId)
-            }.onSuccess { detail ->
+                val detail = repository.device(deviceId)
+                // 加购项只有 program/info 给。它挂了不能连累洗衣主流程，退化成「这台机器不能加购」。
+                val programs = runCatching { repository.programInfo(deviceId) }.getOrNull()
+                    ?.deviceWashModel.orEmpty()
+                detail to programs
+            }.onSuccess { (detail, programs) ->
                 val models = detail.deviceWashModel.orEmpty()
                 val defaultId = models.firstOrNull { it.id == detail.deviceWashModelId }?.id
                     ?: models.firstOrNull()?.id ?: 0
@@ -162,6 +194,8 @@ class WashViewModel(app: Application) : AndroidViewModel(app) {
                         device = detail,
                         models = models,
                         selectedModelId = defaultId,
+                        programModels = programs,
+                        selectedLiquids = defaultLiquids(detail, programs, defaultId),
                         message = null,
                         error = false,
                     )
@@ -172,14 +206,72 @@ class WashViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 加购的默认勾选：**只勾门店强制要求的项**，其余一律不勾。
+     * 加购是额外付费的，不替用户做决定（官方 App 会预选 isDefaultChoose 的项，这里刻意不那么做）。
+     */
+    private fun defaultLiquids(
+        detail: UjingDeviceDetail,
+        programs: List<UjingProgramModel>,
+        modelId: Int,
+    ): Map<String, Int> {
+        val features = programs.firstOrNull { it.workModelId == modelId }
+            ?.additionDevices?.washingPartnerFeature.orEmpty()
+            .filter { it.enabled && it.chooseableOptions.isNotEmpty() }
+        return features.mapNotNull { feature ->
+            val forced = when (feature.key) {
+                "wp_detergentGearId" -> detail.store?.isForceDetergent == true
+                "wp_disinfectantGearId" -> detail.store?.isForceDisinfectant == true
+                else -> false
+            }
+            if (!forced) return@mapNotNull null
+            val option = feature.chooseableOptions.firstOrNull { it.isDefaultChoose == 1 }
+                ?: feature.chooseableOptions.first()
+            feature.key to option.id
+        }.toMap()
+    }
+
     fun selectModel(id: Int) {
-        if (_state.value.busy) return
-        _state.update { it.copy(selectedModelId = id) }
+        val current = _state.value
+        if (current.busy) return
+        if (id == current.selectedModelId) return
+        val detail = current.device
+        _state.update {
+            it.copy(
+                selectedModelId = id,
+                // 每个机型能加购的项不一样（单脱水整条为空），换模式必须重算，不能沿用上一项的勾选
+                selectedLiquids = detail?.let { d -> defaultLiquids(d, it.programModels, id) }.orEmpty(),
+            )
+        }
+    }
+
+    /**
+     * 点已选中的选项 = 取消勾选；`optionId = 0` 表示「不加」。
+     * 门店强制要求的项取消不掉。
+     */
+    fun toggleLiquid(key: String, optionId: Int) {
+        val current = _state.value
+        if (current.busy) return
+        val already = current.selectedLiquids[key] == optionId
+        if (already && current.forced(key)) return
+        _state.update {
+            val next = it.selectedLiquids.toMutableMap()
+            if (already || optionId == 0) next.remove(key) else next[key] = optionId
+            it.copy(selectedLiquids = next)
+        }
     }
 
     fun clearDevice() {
         if (_state.value.busy) return
-        _state.update { it.copy(device = null, models = emptyList(), selectedModelId = 0) }
+        _state.update {
+            it.copy(
+                device = null,
+                models = emptyList(),
+                selectedModelId = 0,
+                programModels = emptyList(),
+                selectedLiquids = emptyMap(),
+            )
+        }
     }
 
     // ── 下单 / 支付 ────────────────────────────────────────────────────
@@ -195,7 +287,7 @@ class WashViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true, message = null, error = false) }
         viewModelScope.launch {
             runCatching {
-                val created = repository.createOrder(device, model)
+                val created = repository.createOrder(device, model, current.selectedLiquids)
                 val detail = repository.orderDetail(created.orderId)
                 val payUrl = repository.alipayUrl(created.orderId)
                 detail to payUrl
