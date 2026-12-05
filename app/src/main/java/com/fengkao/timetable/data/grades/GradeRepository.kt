@@ -674,11 +674,38 @@ class GradeRepository(
      *
      * 抓包实测：`zcd`（周次）和 `jcd`（节次）都是二进制位掩码，第 n 周 / 第 n 节对应 1 shl (n-1)。
      * 例：第 12 周 → 2048；第 4-5 节 → 8 + 16 = 24。星期用 `xqj` = 1..7。
+     *
+     * 名称与座位数走服务端：`cdmc` 模糊匹配场地名，`qszws` / `jszws` 是座位数下限 / 上限，
+     * 三个参数原本就带着空值，抓包里都在，只是之前一律传空。空串 = 该项不限。
+     * 场地类别只有 id（`cdlb_id`）没有名字，所以类别筛选由调用方拿返回的 `cdlbmc` 本地过滤。
      */
     suspend fun fetchFreeClassrooms(
         week: Int,
         weekday: Int,
         sections: Set<Int>,
+        place: String = "",
+        minSeats: Int? = null,
+        maxSeats: Int? = null,
+    ): ApiResult<ClassroomPage> {
+        val first = fetchFreeClassroomsOnce(week, weekday, sections, place, minSeats, maxSeats)
+        val keyword = place.trim()
+        // `cdmc` 到底是模糊还是整名匹配没有实测依据（抓包里它一直是空值）。
+        // 教务按整名匹配时，用户输「敏学」会被筛成空——那就在这里去掉名称再查一次，
+        // 按场地名 / 楼栋本地模糊过滤兜住。只有服务端真的返回空才会多发这一枪。
+        if (keyword.isBlank() || first !is ApiResult.Ok || first.value.rooms.isNotEmpty()) return first
+        val again = fetchFreeClassroomsOnce(week, weekday, sections, "", minSeats, maxSeats)
+        if (again !is ApiResult.Ok) return again
+        val hit = matchRoomsByName(again.value.rooms, keyword)
+        return ApiResult.Ok(again.value.copy(rooms = hit, total = hit.size))
+    }
+
+    private suspend fun fetchFreeClassroomsOnce(
+        week: Int,
+        weekday: Int,
+        sections: Set<Int>,
+        place: String,
+        minSeats: Int?,
+        maxSeats: Int?,
     ): ApiResult<ClassroomPage> = withContext(Dispatchers.IO) {
         if (!sessionReady) return@withContext sessionError()
         val term = TermCalculator.autoTerm()
@@ -696,9 +723,9 @@ class GradeRepository(
                     .add("xqm", xqm)
                     .add("cdlb_id", "")
                     .add("cdejlb_id", "")
-                    .add("qszws", "")
-                    .add("jszws", "")
-                    .add("cdmc", "")
+                    .add("qszws", minSeats?.toString() ?: "")
+                    .add("jszws", maxSeats?.toString() ?: "")
+                    .add("cdmc", place.trim())
                     .add("lh", "")
                     .add("jyfs", "0")
                     .add("cdjylx", "")
@@ -1131,6 +1158,20 @@ internal fun deriveQueryUrl(pageUrl: String): String {
     parameters += "doType=query"
     if (!parameters.any { it.startsWith("gnmkdm=") }) parameters += "gnmkdm=N305005"
     return "$base?${parameters.joinToString("&")}$fragment"
+}
+
+/**
+ * 按场地名 / 楼栋做本地模糊匹配，给 `cdmc` 兜底用。
+ *
+ * 场地名形如「敏学楼215」，用户常常只记得楼名或房号，所以名称与楼栋都参与匹配；
+ * 大小写不敏感（机房名里偶有字母编号）。
+ */
+internal fun matchRoomsByName(rooms: List<Classroom>, keyword: String): List<Classroom> {
+    val k = keyword.trim()
+    if (k.isBlank()) return rooms
+    return rooms.filter {
+        it.name.contains(k, ignoreCase = true) || it.building.contains(k, ignoreCase = true)
+    }
 }
 
 

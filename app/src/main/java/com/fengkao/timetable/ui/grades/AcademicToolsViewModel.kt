@@ -54,9 +54,16 @@ class AcademicToolsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { state -> state.copy(selected = it) }
     }
 
-    fun loadClassrooms(week: Int, weekday: Int, sections: Set<Int>) = request(
+    fun loadClassrooms(
+        week: Int,
+        weekday: Int,
+        sections: Set<Int>,
+        place: String = "",
+        minSeats: Int? = null,
+        maxSeats: Int? = null,
+    ) = request(
         "空闲教室",
-        { repository.fetchFreeClassrooms(week, weekday, sections) },
+        { repository.fetchFreeClassrooms(week, weekday, sections, place, minSeats, maxSeats) },
     ) { page ->
         _state.update { it.copy(classrooms = page.rooms, classroomTotal = page.total) }
     }

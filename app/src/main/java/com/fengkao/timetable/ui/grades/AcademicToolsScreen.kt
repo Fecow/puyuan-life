@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -28,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.TermSpec
@@ -157,23 +160,38 @@ internal fun AcademicClassroomsPage(
     state: AcademicToolsState,
     defaultWeek: Int,
     defaultWeekday: Int,
-    onQuery: (week: Int, weekday: Int, sections: Set<Int>) -> Unit,
+    onQuery: (
+        week: Int, weekday: Int, sections: Set<Int>,
+        place: String, minSeats: Int?, maxSeats: Int?,
+    ) -> Unit,
 ) {
     var week by remember { mutableStateOf(defaultWeek.coerceIn(1, WeekCount)) }
     var weekday by remember { mutableStateOf(defaultWeekday.coerceIn(1, 7)) }
     // 节次可任意组合，不要求连续；空集合表示不限制，等同教务的「清空」
     var sections by remember { mutableStateOf(setOf(1, 2)) }
-    // 空串代表「全部楼栋」
+    // 场地名称与座位数区间交给教务筛（cdmc / qszws / jszws），空串表示不限
+    var place by remember { mutableStateOf("") }
+    var minSeats by remember { mutableStateOf("") }
+    var maxSeats by remember { mutableStateOf("") }
+    // 以下两项是本地筛选：空串代表「全部」
     var building by remember { mutableStateOf("") }
     var buildingMenu by remember { mutableStateOf(false) }
-    val query = { onQuery(week, weekday, sections) }
+    var category by remember { mutableStateOf("") }
+    var categoryMenu by remember { mutableStateOf(false) }
+    val query = {
+        onQuery(week, weekday, sections, place, minSeats.toIntOrNull(), maxSeats.toIntOrNull())
+    }
 
-    // 楼栋选项从查询结果里累积：换节次后结果集变小，之前见过的楼也不会从列表里消失
+    // 楼栋与类别都从查询结果里累积：换节次后结果集变小，之前见过的选项也不会从列表里消失
     val buildings = remember { mutableStateListOf<String>() }
+    val categories = remember { mutableStateListOf<String>() }
     LaunchedEffect(state.classrooms) {
         state.classrooms.map { it.building }.filter { it.isNotBlank() }.distinct()
             .forEach { name -> if (!buildings.contains(name)) buildings.add(name) }
         if (building.isNotBlank() && buildings.none { it == building }) building = ""
+        state.classrooms.map { it.category }.filter { it.isNotBlank() }.distinct()
+            .forEach { name -> if (!categories.contains(name)) categories.add(name) }
+        if (category.isNotBlank() && categories.none { it == category }) category = ""
     }
 
     LaunchedEffect(Unit) { query() }
@@ -195,6 +213,49 @@ internal fun AcademicClassroomsPage(
                     weekday = index + 1
                 }
             }
+        }
+    }
+    SettingsSection("场地") {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            OutlinedTextField(
+                value = place,
+                onValueChange = { place = it.take(24) },
+                singleLine = true,
+                label = { Text("场地名称", fontSize = 12.sp) },
+                placeholder = { Text("如 敏学楼、机房、实训室", color = InkGray, fontSize = 12.sp) },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = minSeats,
+                    onValueChange = { minSeats = it.filter(Char::isDigit).take(4) },
+                    singleLine = true,
+                    label = { Text("座位下限", fontSize = 12.sp) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                Text("–", color = InkMid, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = maxSeats,
+                    onValueChange = { maxSeats = it.filter(Char::isDigit).take(4) },
+                    singleLine = true,
+                    label = { Text("座位上限", fontSize = 12.sp) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "名称与座位数由教务筛；留空表示不限。",
+                color = InkGray,
+                fontSize = 11.sp,
+            )
         }
     }
     SettingsSection("节次") {
@@ -268,15 +329,54 @@ internal fun AcademicClassroomsPage(
         }
     }
 
+    if (categories.isNotEmpty()) {
+        SettingsSection("场地类别") {
+            Box(Modifier.fillMaxWidth().padding(12.dp)) {
+                OutlinedButton(onClick = { categoryMenu = true }) {
+                    Text(
+                        if (category.isBlank()) "全部类别" else category,
+                        color = InkDark,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Icon(
+                        Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "选择场地类别",
+                        tint = InkMid,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = categoryMenu,
+                    onDismissRequest = { categoryMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("全部类别") },
+                        onClick = { category = ""; categoryMenu = false },
+                    )
+                    categories.forEach { name ->
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            onClick = { category = name; categoryMenu = false },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     ToolStatus(state)
-    val shown = remember(state.classrooms, building) {
-        if (building.isBlank()) state.classrooms else state.classrooms.filter { it.building == building }
+    val shown = remember(state.classrooms, building, category) {
+        state.classrooms
+            .filter { building.isBlank() || it.building == building }
+            .filter { category.isBlank() || it.category == category }
     }
     if (shown.isNotEmpty()) {
         // 教务的总数可能与本次取回条数不同（有分页上限），两个数分开显示；
-        // 选了楼栋时总数只对当前楼有意义，直接用过滤后的条数
-        val title = if (building.isNotBlank()) {
-            "空闲教室 · $building（${shown.size} 间）"
+        // 有本地筛选（楼栋 / 类别）时总数只对当前条件有意义，直接用过滤后的条数
+        val localFilter = listOf(building, category).filter { it.isNotBlank() }.joinToString(" · ")
+        val title = if (localFilter.isNotBlank()) {
+            "空闲教室 · $localFilter（${shown.size} 间）"
         } else {
             val total = state.classroomTotal.takeIf { it > 0 } ?: state.classrooms.size
             if (total > state.classrooms.size) {
@@ -298,10 +398,11 @@ internal fun AcademicClassroomsPage(
             }
         }
     } else if (state.loading == null && state.message == null) {
-        if (building.isNotBlank() && state.classrooms.isNotEmpty()) {
-            SettingsHint("这个时段 $building 没有空闲教室，换个楼栋或节次试试。")
+        if ((building.isNotBlank() || category.isNotBlank()) && state.classrooms.isNotEmpty()) {
+            val filter = listOf(building, category).filter { it.isNotBlank() }.joinToString(" · ")
+            SettingsHint("这个时段 $filter 没有空闲教室，换个楼栋、类别或节次试试。")
         } else {
-            SettingsHint("这个时段没有查询到空闲教室，换个周次或节次试试。")
+            SettingsHint("这个时段没有查询到空闲教室，换个周次、节次或放宽场地条件试试。")
         }
     }
     SettingsHint("数据来自教务空闲教室查询；教室临时借用可能不在此列表内。")

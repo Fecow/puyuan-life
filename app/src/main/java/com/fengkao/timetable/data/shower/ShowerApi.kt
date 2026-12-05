@@ -47,7 +47,7 @@ class ShowerSessionExpired : IOException("洗澡账户登录已失效，请重�
 class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
     private val client: OkHttpClient = OkHttpClient.Builder().retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()) {
-    private fun call(path: String, fields: Map<String, String>, post: Boolean, auth: ShowerAuth? = null,
+    fun call(path: String, fields: Map<String, String>, post: Boolean, auth: ShowerAuth? = null,
         allowUsing: Boolean = false, acceptedCodes: Set<Int> = emptySet()): JSONObject {
         val url = (baseUrl.trimEnd('/') + path).toHttpUrl().newBuilder()
         val all = (auth?.fields().orEmpty() + fields)
@@ -70,6 +70,39 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
             json
         }
     }
+
+    /**
+     * 只读查询的连接重试，只包 [validate] / [device] / [query] / [opened] / [bills]。
+     *
+     * 熄灯后校园网会掐掉空闲连接，客户端拿到的就是
+     * `Software caused connection abort`——它是连接层异常，重发一次就好，
+     * 用户不该为此看到「设备更新失败」再手动点重试。
+     *
+     * **控制类请求（[start] / [stop] / [bleRate] / [bleUpload] / [bleFail]）绝不走这里**：
+     * 开关水不是幂等的，重发可能重复开阀或重复结算。这个类的
+     * `retryOnConnectionFailure(false)` 就是为此关掉的，别放开。
+     *
+     * 只重试连接层异常（断连 / 超时 / DNS），业务错误码原样抛给调用方。
+     */
+    private fun <T> queryRetrying(block: () -> T): T {
+        var last: Exception? = null
+        for (attempt in 1..2) {
+            try {
+                return block()
+            } catch (e: ShowerSessionExpired) {
+                throw e
+            } catch (e: IOException) {
+                last = e
+                val retriable = e is java.net.SocketException ||
+                    e is java.net.SocketTimeoutException ||
+                    e is java.net.UnknownHostException
+                if (!retriable || attempt == 2) throw e
+                // 退一步再试，避开瞬时丢包；调用方都在 IO 线程上，阻塞几百毫秒无所谓。
+                try { Thread.sleep(350) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); throw e }
+            }
+        }
+        throw last ?: IOException("洗澡服务连接失败")
+    }
     fun sendSms(phone: String) { call("/user/verification/code/get", mapOf("telephone" to phone, "secret" to smsSecret(phone), "typeId" to "3", "platform" to "1"), false) }
     fun login(phone: String, secret: String, sms: Boolean): ShowerAuth {
         val fields = mapOf("telephone" to phone, "phoneSystem" to "android", "version" to "6.5.28", "type" to if (sms) "5" else "0") +
@@ -80,7 +113,7 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         require(listOf(auth.loginCode, auth.userId, auth.accountId, auth.projectId).all { it.isNotBlank() && it != "null" && it != "0" }) { "登录信息不完整，请先在趣智校园完成学校账户绑定" }
         return auth
     }
-    fun validate(auth: ShowerAuth) { call("/account/info", emptyMap(), false, auth) }
+    fun validate(auth: ShowerAuth) { queryRetrying { call("/account/info", emptyMap(), false, auth) } }
     fun balance(auth: ShowerAuth): ShowerBalance {
         try {
             val data = call("/settlement/campus/userInfo", emptyMap(), false, auth).optJSONObject("data")
@@ -91,9 +124,13 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         val amount = money(data?.optString("money")) ?: throw IOException("服务未返回余额，请稍后重试")
         return ShowerBalance(amount, "趣智校园钱包余额")
     }
-    fun device(auth: ShowerAuth, mac: String) = ShowerDevice.from(call("/device/info/mac", mapOf("macAddress" to mac), false, auth).getJSONObject("data"))
+    fun device(auth: ShowerAuth, mac: String) = ShowerDevice.from(
+        queryRetrying { call("/device/info/mac", mapOf("macAddress" to mac), false, auth) }.getJSONObject("data")
+    )
     fun query(auth: ShowerAuth, sn: String): ShowerOrder {
-        val json = call("/order/tcpDevice/query/rateOrder/using", mapOf("xfModel" to "0", "snCode" to sn), true, auth, true)
+        val json = queryRetrying {
+            call("/order/tcpDevice/query/rateOrder/using", mapOf("xfModel" to "0", "snCode" to sn), true, auth, true)
+        }
         val data = json.optJSONObject("data")
         val number = data?.optString("orderNo")?.takeUnless { it == "null" }.orEmpty()
         val active = json.optInt("errorCode") == 307 || number.isNotBlank()
@@ -102,7 +139,9 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
     }
     fun start(auth: ShowerAuth, sn: String) { call("/order/tcpDevice/downRate/rateOrder", mapOf("xfModel" to "0", "snCode" to sn), true, auth) }
     fun opened(auth: ShowerAuth, sn: String): String? {
-        val data = call("/order/tcpDevice/query/downRateResult", mapOf("snCode" to sn), true, auth).optJSONObject("data") ?: return null
+        val data = queryRetrying {
+            call("/order/tcpDevice/query/downRateResult", mapOf("snCode" to sn), true, auth)
+        }.optJSONObject("data") ?: return null
         val number = data.optString("orderNo").takeUnless { it == "null" }.orEmpty()
         return if (number.isNotBlank() || data.optInt("result", -1) == 0 || data.optInt("state", -1) == 0) number else null
     }
@@ -142,8 +181,10 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
      * 只能查最近三个月，更早的月份服务端不返回数据。
      */
     fun bills(auth: ShowerAuth, month: String, billRequestType: Int = 2): List<ShowerBill> =
-        ShowerBillParser.from(call("/order/query/account/bill/list",
-            mapOf("month" to month, "billRequestType" to billRequestType.toString()), false, auth))
+        ShowerBillParser.from(queryRetrying {
+            call("/order/query/account/bill/list",
+                mapOf("month" to month, "billRequestType" to billRequestType.toString()), false, auth)
+        })
 
     fun bleFail(auth: ShowerAuth, consumeDate: String) {
         if (consumeDate.isBlank()) return
