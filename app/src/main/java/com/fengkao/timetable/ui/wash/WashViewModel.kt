@@ -3,6 +3,7 @@ package com.fengkao.timetable.ui.wash
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fengkao.timetable.data.ujing.NearbyLaundry
 import com.fengkao.timetable.data.ujing.UjingDeviceDetail
 import com.fengkao.timetable.data.ujing.UjingFeature
 import com.fengkao.timetable.data.ujing.UjingOrderDetail
@@ -43,6 +44,12 @@ data class WashUiState(
     val order: UjingOrderDetail? = null,
     /** 支付宝链接，界面消费一次后由 consumePayUrl 清掉。 */
     val payUrl: String? = null,
+    /** 附近洗衣房（门店级空闲数）。 */
+    val nearby: List<NearbyLaundry> = emptyList(),
+    val nearbyLoading: Boolean = false,
+    val nearbyError: String? = null,
+    /** 园区筛选，null 表示全部。 */
+    val nearbyPark: String? = null,
 ) {
     val validPhone: Boolean get() = phone.length == 11 && phone.all(Char::isDigit)
 
@@ -74,6 +81,19 @@ data class WashUiState(
         "wp_disinfectantGearId" -> device?.store?.isForceDisinfectant == true
         else -> false
     }
+
+    /** 有洗衣机的园区，去重后按名称排序。 */
+    val nearbyParks: List<String> get() = nearby.map { it.park }.distinct().sorted()
+
+    /** 按当前园区筛过的列表。 */
+    val nearbyShown: List<NearbyLaundry>
+        get() = nearbyPark?.let { park -> nearby.filter { it.park == park } } ?: nearby
+
+    /** 当前筛选范围内的可用洗衣机台数。 */
+    val nearbyFreeTotal: Int get() = nearbyShown.sumOf { it.free }
+
+    /** 当前筛选范围内的洗衣机总台数。 */
+    val nearbyWasherTotal: Int get() = nearbyShown.sumOf { it.total }
 }
 
 class WashViewModel(app: Application) : AndroidViewModel(app) {
@@ -272,6 +292,34 @@ class WashViewModel(app: Application) : AndroidViewModel(app) {
                 selectedLiquids = emptyMap(),
             )
         }
+    }
+
+    // ── 附近洗衣房 ─────────────────────────────────────────────────────
+
+    /** 拉一次附近洗衣房的空闲情况。失败不清掉上一次的数据，只是把错误挂出来。 */
+    fun loadNearby() {
+        val current = _state.value
+        if (current.nearbyLoading || !current.loggedIn) return
+        _state.update { it.copy(nearbyLoading = true, nearbyError = null) }
+        viewModelScope.launch {
+            runCatching { repository.nearbyStores() }
+                .onSuccess { list ->
+                    _state.update { it.copy(nearbyLoading = false, nearby = list, nearbyError = null) }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(nearbyLoading = false, nearbyError = e.message ?: "附近洗衣房查询失败")
+                    }
+                }
+        }
+    }
+
+    /**
+     * 切换园区筛选，`null` 表示全部。
+     * 换园区时把上一轮的展开状态也交回界面（界面按园区长度自己决定是否折叠）。
+     */
+    fun selectPark(park: String?) {
+        _state.update { it.copy(nearbyPark = park.takeIf { p -> p != null && p.isNotBlank() }) }
     }
 
     // ── 下单 / 支付 ────────────────────────────────────────────────────

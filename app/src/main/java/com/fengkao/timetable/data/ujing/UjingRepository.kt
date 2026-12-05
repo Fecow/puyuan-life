@@ -23,6 +23,11 @@ import java.util.concurrent.TimeUnit
  * 注意：建单之后**机器不会立刻启动**，必须完成支付；未支付的订单有约 3 分钟倒计时，
  * 超时自动释放设备。
  */
+
+/** 普洱学院中心点，取自官方 App 缓存的定位。用它当锚点能拉到全部 92 家校内洗衣房。 */
+private const val CAMPUS_LAT = 22.768007
+private const val CAMPUS_LONT = 101.00055
+
 class UjingRepository(context: Context) {
 
     private val store = UjingStore(context)
@@ -75,6 +80,29 @@ class UjingRepository(context: Context) {
             "api/v1/app/washer/devices/program/info?deviceId=$deviceId",
             null,
         ) ?: throw IOException("没有读取到价目信息")
+    }
+
+    // ── 附近洗衣房 ─────────────────────────────────────────────────────
+
+    /**
+     * 附近洗衣房的门店级空闲数。
+     *
+     * 只读接口，不涉及预约（普院也不支持预约：`devices/reserve` 直接返回
+     * `1614 暂不支持预约`）。返回的是每家有几台可下单，不是逐台状态。
+     *
+     * 经纬度用校内固定锚点：校内各楼栋相距一两百米，服务端距离本来也只给到
+     * 小数点后两位，为此申请定位权限不划算。出了学校这个排序会失真，但门店集合不变。
+     */
+    suspend fun nearbyStores(
+        lat: Double = CAMPUS_LAT,
+        lont: Double = CAMPUS_LONT,
+    ): List<NearbyLaundry> = withContext(Dispatchers.IO) {
+        val data = call<UjingStoreListData>(
+            "GET",
+            "api/v1/stores/near?lat=$lat&lont=$lont&page=1&size=100&scope=2000&mode=BA",
+            null,
+        )
+        data?.storeList.orEmpty().toNearbyLaundries()
     }
 
     // ── 订单 ───────────────────────────────────────────────────────────

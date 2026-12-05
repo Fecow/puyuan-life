@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +84,11 @@ private fun WashContent(model: WashViewModel, embedded: Boolean) {
         model.consumePayUrl()
     }
 
+    // 进页面先拉一次附近洗衣房的空闲情况；登录状态变了也重拉（未登录时接口会 401）。
+    LaunchedEffect(state.loggedIn) {
+        if (state.loggedIn) model.loadNearby()
+    }
+
     // LifePage 自身已经带了 verticalScroll 和横向内边距，这里不能再套一层滚动容器，
     // 否则会触发「Vertically scrollable component was measured with an infinity
     // maximum height constraints」并直接闪退。
@@ -97,6 +105,7 @@ private fun WashContent(model: WashViewModel, embedded: Boolean) {
             if (state.order == null) {
                 if (state.hasDevice) DeviceCard(state, model) else ScanCard(state, model)
             }
+            NearbyCard(state, model)
         }
         state.message?.let {
             Text(
@@ -227,6 +236,118 @@ private fun ScanCard(state: WashUiState, model: WashViewModel) {
         }
     }
 }
+
+// ── 附近洗衣房 ──────────────────────────────────────────────────────────
+
+/**
+ * 附近洗衣房 + 门店级空闲数。
+ *
+ * 数据是「这家还剩几台能洗」，不是逐台状态（逐台状态要扫码，见 ScanCard）。
+ * 默认只列最近的 6 家，其余收在「查看全部」里——普院实测有 92 家，
+ * 一次全铺开会把扫码入口顶到很下面。
+ */
+// ── 附近洗衣房 ──────────────────────────────────────────────────────────
+
+/**
+ * 附近洗衣房 + 门店级空闲数。
+ *
+ * 数据是「这家还剩几台能洗」，不是逐台状态（逐台状态要扫码，见 ScanCard）。
+ * 默认只列最近的 6 家，其余收在「查看全部」里——普院实测有 92 家，
+ * 一次全铺开会把扫码入口顶到很下面。园区按钮用来把范围缩到自己住的园区。
+ */
+@Composable
+private fun NearbyCard(state: WashUiState, model: WashViewModel) {
+    // 换园区就回到收起状态：换成「恒园」只剩几家，没必要还挂着上一轮的展开。
+    var expanded by remember(state.nearbyPark) { mutableStateOf(false) }
+    var parkMenu by remember { mutableStateOf(false) }
+    val shownList = state.nearbyShown
+
+    LifeCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "附近洗衣房",
+                color = InkDark, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = model::loadNearby, enabled = !state.nearbyLoading) {
+                Text(if (state.nearbyLoading) "查询中…" else "刷新", fontSize = 12.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    state.nearbyLoading && state.nearby.isEmpty() -> "正在查询空闲情况…"
+                    state.nearbyError != null -> state.nearbyError
+                    state.nearby.isEmpty() -> "暂无附近的洗衣房"
+                    else -> "${shownList.size} 家 · 空闲 ${state.nearbyFreeTotal}/${state.nearbyWasherTotal} 台"
+                },
+                color = if (state.nearbyError != null) MaterialTheme.colorScheme.error else InkGray,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.nearbyParks.isNotEmpty()) {
+                Box {
+                    // 园区筛选：92 家按园区收口，点开是一颗下拉菜单
+                    Text(
+                        "${state.nearbyPark ?: "全部园区"} ▾",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ServiceKind.Laundry.ink,
+                        modifier = Modifier
+                            .background(ServiceKind.Laundry.soft, RoundedCornerShape(10.dp))
+                            .clickable { parkMenu = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    DropdownMenu(expanded = parkMenu, onDismissRequest = { parkMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("全部园区", fontSize = 13.sp) },
+                            onClick = { model.selectPark(null); parkMenu = false },
+                        )
+                        state.nearbyParks.forEach { park ->
+                            DropdownMenuItem(
+                                text = { Text(park, fontSize = 13.sp) },
+                                onClick = { model.selectPark(park); parkMenu = false },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (shownList.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            val shown = if (expanded) shownList else shownList.take(NEARBY_COLLAPSED_COUNT)
+            shown.forEach { item ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, color = InkDark, fontSize = 13.sp)
+                        Text(item.distanceText, color = InkGray, fontSize = 10.sp)
+                    }
+                    Text(
+                        if (item.full) "满了" else "空闲 ${item.free}/${item.total}",
+                        color = if (item.full) MaterialTheme.colorScheme.error else ServiceKind.Laundry.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            if (shownList.size > NEARBY_COLLAPSED_COUNT) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(
+                        if (expanded) "收起" else "查看全部 ${shownList.size} 家",
+                        fontSize = 12.sp, color = ServiceKind.Laundry.ink,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 收起状态下显示几行。 */
+private const val NEARBY_COLLAPSED_COUNT = 6
 
 // ── 设备与模式 ──────────────────────────────────────────────────────────
 
