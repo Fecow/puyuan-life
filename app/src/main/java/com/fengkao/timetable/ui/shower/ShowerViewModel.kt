@@ -103,11 +103,7 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
                     _state.update { it.copy(loggedIn = false, phone = store.activePhone(), secret = "", balance = null,
                         accounts = store.accounts().map { it.phone }, selectedAccountPhone = store.activePhone()) }
                 }
-                message(when (e) {
-                    is java.net.UnknownHostException -> "无法连接洗澡服务，请检查网络"
-                    is java.net.SocketTimeoutException -> "连接超时，请刷新设备状态后重试"
-                    else -> e.message ?: "操作失败，请重试"
-                })
+                message(friendlyShowerError(e))
             } finally {
                 _state.update { it.copy(busy = false, confirming = false) }
                 com.fengkao.timetable.widget.ServiceOperationGate.shower.unlock()
@@ -580,4 +576,32 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
         refreshAll()
     }
     override fun onCleared() { ble.disconnect(); super.onCleared() }
+}
+
+/**
+ * 把洗澡接口的失败翻成「能照着做」的一句话。
+ *
+ * 熄灯后校园网会掐掉空闲连接，系统抛的是 `Software caused connection abort` 这种英文原文，
+ * 直接甩给用户等于没说。这里把网络层异常统一成带动作的提示；
+ * 而服务端返回的业务错误（中文，如「余额不足」）必须原样保留，别被一起改写——
+ * `ShowerApi.call()` 的业务错误也是 `IOException(message)`，只能靠内容区分。
+ */
+internal fun friendlyShowerError(e: Exception): String {
+    val byType = when (e) {
+        is java.net.UnknownHostException -> "连不上洗澡服务，检查网络后点重试"
+        is java.net.ConnectException -> "连不上洗澡服务，检查网络后点重试"
+        is java.net.SocketTimeoutException -> "连接超时，点重试再拉一次"
+        is java.net.SocketException -> "网络连接被断开，点重试"
+        else -> null
+    }
+    if (byType != null) return byType
+    val raw = e.message?.trim().orEmpty()
+    if (raw.any { it.code > 127 }) return raw
+    if (raw.isBlank()) return "操作没成功，点重试"
+    val low = raw.lowercase()
+    val networkLike = listOf(
+        "abort", "reset", "refused", "unexpected end of stream",
+        "failed to connect", "ssl", "timeout", "eof", "socket closed",
+    )
+    return if (networkLike.any { low.contains(it) }) "网络连接不稳定，点重试" else raw
 }

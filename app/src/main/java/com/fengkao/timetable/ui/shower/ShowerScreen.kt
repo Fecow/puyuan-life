@@ -133,7 +133,7 @@ private fun ShowerContent(model: ShowerViewModel, embedded: Boolean) {
                     if (!embedded) LifeHeader("洗澡", "浴室热水", Icons.Outlined.Shower, ServiceKind.Shower)
                     if (!s.loggedIn) ShowerLogin(s, model) else {
                         ServiceDeviceCard(s.device?.name, Icons.Outlined.Shower,
-                            when { s.confirming -> if (s.active && s.owner) "正在确认关水状态…" else "正在确认开水状态…"; s.unknown -> "用水状态待确认"; s.active && s.owner -> "正在用水"; s.active -> "设备正在被他人使用"; s.busy -> "正在更新设备…"; s.refreshFailed -> "设备更新失败"; s.device == null -> "优先扫描附近蓝牙热水器"; else -> "" },
+                            when { s.confirming -> if (s.active && s.owner) "正在确认关水状态…" else "正在确认开水状态…"; s.unknown -> "用水状态待确认"; s.active && s.owner -> "正在用水"; s.active -> "设备正在被他人使用"; s.busy -> "正在更新设备…"; s.refreshFailed -> "设备状态未刷新"; s.device == null -> "优先扫描附近蓝牙热水器"; else -> "" },
                             s.busy, if (s.active && s.owner) "蓝牙关水 · 结算" else "蓝牙开水",
                             s.device != null && !s.busy && !s.unknown && (!s.active || s.owner),
                             "靠近设备，用蓝牙开关水。", ::requestWaterControl, kind = ServiceKind.Shower,
@@ -152,7 +152,14 @@ private fun ShowerContent(model: ShowerViewModel, embedded: Boolean) {
                         DeviceManagementEntry(ServiceKind.Shower, "账户与设备管理", "账户余额、备注与设备绑定") { managing = true }
                     }
                 }
-                ServiceMessage(s.message, s.error, s.loggedIn && (s.refreshFailed || s.unknown || s.error), s.busy, model::refresh)
+                // message 为空时 ServiceMessage 整块不渲染，失败态会连「重试」都没有，
+                // 所以刷新失败必须兜一句文案，保证用户手上有个能点的入口。
+                val failedHint = if (s.refreshFailed) {
+                    s.message ?: "设备状态没刷新成功，点重试再拉一次"
+                } else {
+                    s.message
+                }
+                ServiceMessage(failedHint, s.error || s.refreshFailed, s.loggedIn && (s.refreshFailed || s.unknown || s.error), s.busy, model::refresh)
                 if (s.unknown && !s.confirming && s.message == null) ServiceMessage("用水状态待确认，请查看设备后重试", true, true, s.busy, model::refresh)
             }
         }
