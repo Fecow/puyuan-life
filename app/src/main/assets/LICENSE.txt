@@ -1,6 +1,13 @@
 MIT License
 
-Copyright (c) 2026 Nishi contributors
+Copyright (c) 2026 普院生活 contributors
+Copyright (c) 2026 f3ngka0 (有梧 / youwu)  https://github.com/f3ngka0/youwu
+Copyright (c) 2026 Nishi contributors (泥石 / nishi)  https://github.com/gulijushi-svg/nishi
+
+本项目（普院生活）由上述两个 MIT 项目组合改造而成：
+以「泥石」为底座，移除了喝水（慧生活798）与宿舍电费，加入「有梧」的洗澡模块，
+并把教务登录由正方表单提交改为金智 CAS。
+按 MIT 条款分发时，以上三行版权声明与下方许可原文须一并保留。
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

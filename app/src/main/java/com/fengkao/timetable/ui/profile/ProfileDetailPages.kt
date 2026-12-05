@@ -1,5 +1,10 @@
 package com.fengkao.timetable.ui.profile
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -170,12 +175,40 @@ internal fun AboutPage(
             SettingsItem(
                 "前往 GitHub 仓库",
                 Icons.Outlined.OpenInNew,
-                "源码、更新日志与问题反馈",
+                "源码、更新日志与问题反馈 · 给项目点个 star",
                 onClick = { com.fengkao.timetable.ui.update.openUrl(context, repoUrl) },
             )
         }
     }
+    SettingsSection {
+        SettingsItem(
+            "联系作者",
+            Icons.Outlined.Email,
+            "想要联系作者？发送邮件至 $AUTHOR_EMAIL",
+            onClick = { openAuthorMail(context) },
+        )
+    }
     SettingsHint("课表与成绩来自学校教务系统。教务、洗澡、洗衣的账号密码只保存在本机，同步直连学校服务，不经过任何第三方服务器。")
+}
+
+/** 作者联系邮箱。改这一处即可，界面上那行副标题是拼出来的。 */
+private const val AUTHOR_EMAIL = "1733153302@qq.com"
+
+/**
+ * 唤起系统邮件客户端写信。
+ * 没装邮件客户端时（部分精简 ROM）退回复制邮箱，避免点了没反应。
+ */
+private fun openAuthorMail(context: android.content.Context) {
+    val intent = Intent(
+        Intent.ACTION_SENDTO,
+        Uri.parse("mailto:$AUTHOR_EMAIL?subject=" + Uri.encode("普院生活 反馈")),
+    )
+    val opened = runCatching { context.startActivity(intent) }.isSuccess
+    if (!opened) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("作者邮箱", AUTHOR_EMAIL))
+        Toast.makeText(context, "没有找到邮件应用，邮箱已复制：$AUTHOR_EMAIL", Toast.LENGTH_LONG).show()
+    }
 }
 
 @Composable

@@ -30,6 +30,10 @@
 - IMSX3D/Classy：教务 WebView 导入流程与 zf_new 页面抓取思路（GPL-3.0）
 - openschoolcn/zfn_api：成绩查询接口的字段与请求参数（MPL-2.0）
 - Night-stars-1/wash：洗衣服务接口字段与交互（原仓库未声明独立许可证）
+- baijuqi/ujing-mini：u净 洗衣协议的交叉验证（订单状态枚举、设备与订单字段含义）
+- 43aquarius/DUT-Ujing：u净 门店查询接口（`stores/near` 的 `lat` / `lont` / `scope`
+  参数，以及 `storeInfo` 里 `num` / `access` 的含义）。本项目的「附近洗衣房」
+  按这个思路实现，代码为自写，未复制其源码。
 
 ----------------------------------------
 以下为各许可证原文。
