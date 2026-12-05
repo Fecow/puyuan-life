@@ -35,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -189,6 +190,8 @@ fun StatsContent(viewModel: MainViewModel) {
 
     var showMetaSheet by remember { mutableStateOf(false) }
     var showBusyDialog by remember { mutableStateOf(false) }
+    /** 非 null 时弹出总学费编辑框，值是打开时的当前学费 */
+    var editTuition by remember { mutableStateOf<Int?>(null) }
 
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -214,12 +217,16 @@ fun StatsContent(viewModel: MainViewModel) {
                 val portrait = remember(schedule, state.settings.courseMeta) {
                     StatsCalculator.typePortrait(schedule.courses, state.settings.courseMeta)
                 }
-                // 学费按教务专业名自动匹配收费标准（专业 / 班级 / 学院文本最长关键词匹配）
+                // 学费：用户手动改过就以用户为准；没改过才按教务专业名自动匹配，仍匹配不到用默认值
                 val student = schedule.student
                 val tuitionInfo = remember(schedule) {
                     MajorFee.lookup(student.major, student.className, student.department)
                 }
-                val tuition = tuitionInfo?.second ?: state.settings.tuitionFee
+                val tuition = if (state.settings.tuitionFeeCustom) {
+                    state.settings.tuitionFee
+                } else {
+                    tuitionInfo?.second ?: state.settings.tuitionFee
+                }
                 val progress = remember(schedule, state.week, state.settings.termWeeks) {
                     StatsCalculator.semesterProgress(schedule.courses, state.week, state.settings.termWeeks)
                 }
@@ -248,6 +255,7 @@ fun StatsContent(viewModel: MainViewModel) {
                     week = state.week,
                     progress = progress,
                     tuition = tuition,
+                    onEditTuition = { editTuition = tuition },
                 )
                 Spacer(Modifier.height(14.dp))
                 PeriodProfileCard(bundle)
@@ -277,6 +285,16 @@ fun StatsContent(viewModel: MainViewModel) {
                 weekDays = if (state.settings.showWeekend) 7 else 5,
                 onConfirm = { title, day, s, e -> viewModel.addBusyBlock(title, day, s, e) },
                 onDismiss = { showBusyDialog = false },
+            )
+        }
+        editTuition?.let { current ->
+            TuitionDialog(
+                current = current,
+                onConfirm = { fee ->
+                    viewModel.setTuitionFee(fee)
+                    editTuition = null
+                },
+                onDismiss = { editTuition = null },
             )
         }
         if (showMetaSheet && schedule != null) {
@@ -490,6 +508,46 @@ private fun SemesterCard(
 
 // ============================================================ 学费换算
 
+/**
+ * 改总学费。默认 4500（普洱学院普通专业），用户填过一次之后就一直用填的值，
+ * 不再被「按专业名自动匹配」覆盖——否则改完又被匹配值盖回去，等于改不动。
+ */
+@Composable
+private fun TuitionDialog(current: Int, onConfirm: (Int) -> Unit, onDismiss: () -> Unit) {
+    var text by remember(current) { mutableStateOf(current.toString()) }
+    val fee = text.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("总学费", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter(Char::isDigit).take(7) },
+                    singleLine = true,
+                    label = { Text("全年学费（元）", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "用来换算每节课值多少钱。填过之后不再按专业自动匹配。",
+                    fontSize = 11.sp,
+                    color = TEXT_WEAK,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { fee?.let(onConfirm) }, enabled = fee != null && fee > 0) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+
 /** 学费换算卡：每节课价值大数字 + 本周每日价值排行 + 学费燃烧进度条 + 趣味文案 */
 @Composable
 private fun TuitionCard(
@@ -497,6 +555,7 @@ private fun TuitionCard(
     week: Int,
     progress: StatsCalculator.SemesterProgress,
     tuition: Int,
+    onEditTuition: () -> Unit,
 ) {
     val perLesson = if (progress.totalLessons > 0) tuition.toDouble() / progress.totalLessons else 0.0
 
@@ -531,11 +590,25 @@ private fun TuitionCard(
                 modifier = Modifier.padding(bottom = 7.dp),
             )
         }
-        Text(
-            "总学费 ¥$tuition ÷ ${progress.totalLessons} 节课",
-            fontSize = 10.sp,
-            color = TEXT_WEAK,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "总学费 ¥$tuition ÷ ${progress.totalLessons} 节课",
+                fontSize = 10.sp,
+                color = TEXT_WEAK,
+                modifier = Modifier.weight(1f),
+            )
+            // 学费可以自己改：没改过时按专业名自动匹配，改过就以用户填的为准
+            Text(
+                "修改",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = AMBER_DEEP,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onEditTuition)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
 

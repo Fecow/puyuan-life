@@ -60,7 +60,7 @@ private val RED_SOFT: Color get() = if (IsDark) Color(0xFF3A1F1F) else Color(0xF
 private val RED_DEEP: Color get() = if (IsDark) Color(0xFFF19994) else Color(0xFFD43C3C)
 
 /**
- * 课程表洞察：课程异动（置顶）+ 课表统计，由“我的”进入。
+ * 分析：课程异动（置顶）+ 课表统计。入口在课程页的加号旁边（2026-12-05 从「我的 → 同步与数据」移过来）。
  * 整页 LazyColumn 滚动；课程异动与统计卡片统一使用统计区的 CARD 包裹框风格。
  */
 @Composable
@@ -86,7 +86,7 @@ fun DiscoverScreen(viewModel: MainViewModel, onBack: (() -> Unit)? = null) {
             onBack?.let { TextButton(onClick = it) { Text("返回", color = INDIGO) } }
             Spacer(Modifier.height(4.dp))
             Text(
-                "课程表洞察",
+                "分析",
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 color = InkDark,

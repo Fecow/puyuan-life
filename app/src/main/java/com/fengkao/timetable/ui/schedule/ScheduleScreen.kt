@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.LocationCity
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MenuBook
@@ -96,6 +97,7 @@ import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.LocalArrangeMode
 import com.fengkao.timetable.ui.collectMainPageState
+import com.fengkao.timetable.ui.discover.DiscoverScreen
 import com.fengkao.timetable.ui.navigation.LocalPageActive
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -165,6 +167,8 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     var showSearch by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showClassSheet by remember { mutableStateOf(false) }
+    // 分析（课程异动 + 课表统计）：2026-12-05 从「我的 → 同步与数据」挪到课程页加号旁边
+    var showInsights by remember { mutableStateOf(false) }
     // 画布排课模式：复用主课表本身做编辑器（不是再弹一个填表抽屉）
     var arrange by remember { mutableStateOf<ArrangeState?>(null) }
     // 排课模式下让底栏让位，否则液态玻璃底栏会压住底部表单
@@ -318,8 +322,17 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text(term.label, fontSize = 11.sp, color = InkGray)
+            // 右侧多了「分析」按钮，窄屏上标签要能单行收敛，别换行把行高撑开
+            Text(
+                term.label,
+                fontSize = 11.sp,
+                color = InkGray,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.weight(1f))
+            GlassCircleButton(Icons.Outlined.Insights, "分析", scheduleBackdrop) { showInsights = true }
+            Spacer(Modifier.width(8.dp))
             GlassCircleButton(Icons.Filled.Add, "添加", scheduleBackdrop) { showPlusSheet = true }
         }
         } else {
@@ -483,6 +496,17 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
                     viewModel.logout()
                 }
             }
+        }
+    }
+
+    // ---- 分析：课程异动 + 课表统计 ----
+    if (showInsights) {
+        ModalBottomSheet(
+            onDismissRequest = { showInsights = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = SheetColor,
+        ) {
+            DiscoverScreen(viewModel = viewModel, onBack = { showInsights = false })
         }
     }
 

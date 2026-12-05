@@ -58,8 +58,10 @@ data class AppSettings(
     val nameOverrides: Map<String, String> = emptyMap(),
     /** 每门课的本地标签：类型 / 学分 / 硬核标记（统计页画像用） */
     val courseMeta: Map<String, CourseMeta> = emptyMap(),
-    /** 总学费（元），用于学费回本统计 */
-    val tuitionFee: Int = 6000,
+    /** 总学费（元），用于学费回本统计；默认按普洱学院普通专业 4500 */
+    val tuitionFee: Int = 4500,
+    /** 用户是否手动改过总学费。改过就以用户为准，不再用专业名自动匹配的值覆盖 */
+    val tuitionFeeCustom: Boolean = false,
     /** 用户手动添加的课程（本地，与教务课表合并显示） */
     val customCourses: List<com.fengkao.timetable.data.model.CustomCourse> = emptyList(),
     /** 统计页「空闲时间块分析」：用户手动添加的每周重复事务占用 */
@@ -129,6 +131,7 @@ class SettingsStore(private val context: Context) {
         val nameOverrides = stringPreferencesKey("name_overrides_json")
         val courseMeta = stringPreferencesKey("course_meta_json")
         val tuitionFee = intPreferencesKey("tuition_fee")
+        val tuitionFeeCustom = booleanPreferencesKey("tuition_fee_custom")
         val customCourses = stringPreferencesKey("custom_courses_json")
         val busyBlocks = stringPreferencesKey("busy_blocks_json")
         val skippedUpdateVersion = stringPreferencesKey("skipped_update_version")
@@ -178,7 +181,8 @@ class SettingsStore(private val context: Context) {
                     }.getOrNull()
                 }
                 ?: emptyMap(),
-            tuitionFee = p[Keys.tuitionFee] ?: 6000,
+            tuitionFee = p[Keys.tuitionFee] ?: 4500,
+            tuitionFeeCustom = p[Keys.tuitionFeeCustom] ?: false,
             customCourses = p[Keys.customCourses]
                 ?.let { raw ->
                     runCatching {
@@ -357,9 +361,10 @@ class SettingsStore(private val context: Context) {
         )
     }
 
-    /** 设置总学费（元） */
+    /** 设置总学费（元）。写一次就标记为「用户自定义」，此后不再被专业名自动匹配覆盖 */
     suspend fun setTuitionFee(fee: Int) = context.dataStore.edit {
         it[Keys.tuitionFee] = fee.coerceIn(0, 1_000_000)
+        it[Keys.tuitionFeeCustom] = true
     }
 
     /** 设置事务占用列表（空闲时间块分析用；空列表则清除 key） */

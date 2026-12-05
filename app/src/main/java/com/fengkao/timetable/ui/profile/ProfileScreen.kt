@@ -30,7 +30,7 @@ import com.fengkao.timetable.SyncScheduler
 import com.fengkao.timetable.data.TermCalculator
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.collectMainPageState
-import com.fengkao.timetable.ui.discover.DiscoverScreen
+
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.shower.ShowerViewModel
 import com.fengkao.timetable.ui.xuexitong.XuexitongAccountPage
@@ -78,8 +78,7 @@ fun ProfileScreen(
     SettingsTheme {
         PageStack(stack, ::back) { key ->
         val page = ProfilePage.valueOf(key)
-        if (page == ProfilePage.INSIGHTS) DiscoverScreen(viewModel, onBack = ::back)
-        else pageStateHolder.SaveableStateProvider(page.name) {
+        pageStateHolder.SaveableStateProvider(page.name) {
         SettingsPage(page.title, if (page == ProfilePage.HOME) null else ::back) {
             when (page) {
                 ProfilePage.HOME -> {
@@ -167,7 +166,6 @@ fun ProfileScreen(
                             webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
                         }
                         SettingsItem("课表同步设置", Icons.Outlined.School, divider = true) { go(ProfilePage.TEACHING_SYNC) }
-                        SettingsItem("课程表洞察", Icons.Outlined.Insights, "课程异动 · 课表统计") { go(ProfilePage.INSIGHTS) }
                     }
                 }
                 ProfilePage.TEACHING_SYNC -> {
@@ -215,7 +213,6 @@ fun ProfileScreen(
                     onOpenUpdate = { com.fengkao.timetable.ui.update.openUpdatePage(context, it) },
                 )
                 ProfilePage.LICENSES -> LicensesPage(infoModel)
-                ProfilePage.INSIGHTS -> Unit
             }
         }
         }
