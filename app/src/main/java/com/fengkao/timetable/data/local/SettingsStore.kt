@@ -385,6 +385,12 @@ class SettingsStore(private val context: Context) {
         it[Keys.analyticsEnabled] = enabled
     }
 
+    /**
+     * 抹掉全部本地设置（账号、密码密文、课表来源、外观、学费、统计同意状态…）。
+     * 「一键清除数据」用。清完之后等价于刚装上——隐私同意状态也一并回到未同意。
+     */
+    suspend fun clearAll() = context.dataStore.edit { it.clear() }
+
     /** 设置事务占用列表（空闲时间块分析用；空列表则清除 key） */
     suspend fun setBusyBlocks(list: List<BusyBlock>) = context.dataStore.edit {
         if (list.isEmpty()) it.remove(Keys.busyBlocks)

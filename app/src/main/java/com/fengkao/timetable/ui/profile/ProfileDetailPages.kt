@@ -142,6 +142,7 @@ private fun ServiceAccountDetails(account: String, busy: Boolean, name: String, 
 @Composable
 internal fun AboutPage(
     openLicenses: () -> Unit,
+    openDisclaimer: () -> Unit,
     state: MainUiState,
     onCheckUpdate: () -> Unit,
     onOpenUpdate: (com.fengkao.timetable.data.update.UpdateInfo) -> Unit,
@@ -170,7 +171,14 @@ internal fun AboutPage(
         ?.let { "https://github.com/$it" }
 
     SettingsSection {
-        SettingsItem("开源许可", Icons.Outlined.Description, onClick = openLicenses, divider = repoUrl != null)
+        SettingsItem("开源许可", Icons.Outlined.Description, onClick = openLicenses, divider = true)
+        SettingsItem(
+            "免责声明",
+            Icons.Outlined.Gavel,
+            "非官方出品、数据来源与责任范围",
+            onClick = openDisclaimer,
+            divider = repoUrl != null,
+        )
         if (repoUrl != null) {
             SettingsItem(
                 "前往 GitHub 仓库",

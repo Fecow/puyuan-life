@@ -21,9 +21,6 @@ import com.fengkao.timetable.data.schedule.ClassTimetable
 import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.data.model.StudentInfo
-import com.fengkao.timetable.data.model.CourseChange
-import com.fengkao.timetable.data.xuexitong.XuexitongTimetable
-import com.fengkao.timetable.data.xuexitong.compressWeeks
 import com.fengkao.timetable.widget.WidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,8 +51,6 @@ data class MainUiState(
     val syncing: Boolean = false,
     val backgroundSyncing: Boolean = false,
     val backgroundSyncError: String? = null,
-    val courseChanges: List<CourseChange> = emptyList(),
-    val courseChangesLoaded: Boolean = false,
     /** 课程笔记（作业 / 笔记 / 考点），全量常驻：一门课几十条，没必要按需查盘 */
     val courseNotes: List<com.fengkao.timetable.data.model.CourseNote> = emptyList(),
     val courseNotesLoaded: Boolean = false,
@@ -70,8 +65,6 @@ data class MainUiState(
     val fetchLogs: List<String> = emptyList(),
     /** 来自桌面 Widget 深链的课程 stableKey，打开详情后即消费置空 */
     val widgetCourseKey: String? = null,
-    /** 点击学习通通知 → 首页自动打开通知中心抽屉 */
-    val openNoticesRequested: Boolean = false,
     /** 点击笔记提醒 → 打开对应课程详情（值为课程名） */
     val noteCourseRequested: String? = null,
     val welcomeSaving: Boolean = false,
@@ -154,11 +147,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     syncMessage = if (adopt) null else it.syncMessage)
             }
         }
-    }
-
-    fun loadCourseChanges() = viewModelScope.launch {
-        val changes = withContext(Dispatchers.IO) { container.changes.load() }
-        _state.update { it.copy(courseChanges = changes, courseChangesLoaded = true) }
     }
 
     fun loadCourseNotes() = viewModelScope.launch {
@@ -427,116 +415,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun logTo(msg: String) =
         _state.update { s -> s.copy(fetchLogs = (s.fetchLogs + msg).takeLast(10)) }
 
-    /**
-     * 从已登录的学习通账户导入课表，作为默认课表来源。
-     */
-    fun importXuexitongSchedule() {
-        if (getApplication<Application>().packageName.endsWith(".demo")) {
-            _state.update { it.copy(loginError = "演示模式不连接真实学习通服务") }
-            return
-        }
-        if (_state.value.syncing) return
-        _state.update { it.copy(syncing = true, syncMessage = null, loginError = null) }
-        viewModelScope.launch {
-            try {
-                val timetable = container.xuexitong.fetchTimetable()
-                val term = xuexitongTerm(timetable)
-                val now = System.currentTimeMillis()
-                val cached = xuexitongSchedule(timetable, term, now)
-                if (cached.courses.isEmpty()) throw java.io.IOException("学习通当前学期没有可导入的课程")
-                container.cache.save(cached)
-                if (timetable.firstWeekDate > 0) {
-                    val firstDay = runCatching {
-                        java.time.Instant.ofEpochMilli(timetable.firstWeekDate)
-                            .atZone(java.time.ZoneId.systemDefault())
-                            .toLocalDate()
-                            .toEpochDay()
-                    }.getOrNull()
-                    if (firstDay != null) container.settings.setTermStartEpochDay(firstDay, term)
-                }
-                if (timetable.sectionTimes.isNotEmpty()) {
-                    container.settings.setPeriodTimes(timetable.sectionTimes)
-                }
-                container.settings.setLastSync(term.xnm, term.term, now)
-                val s = container.settings.first()
-                _state.update {
-                    it.copy(
-                        syncing = false,
-                        loggedIn = true,
-                        settings = s,
-                        term = term,
-                        week = TermCalculator.weekOf(termStartOf(s, term), today),
-                        schedule = cached,
-                        firstFetchActive = false,
-                        firstFetchFailed = false,
-                        loginBusy = false,
-                        loginError = null,
-                        syncMessage = null,
-                    )
-                }
-                refreshWidgets()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        syncing = false,
-                        loginBusy = false,
-                        loginError = "学习通课表导入失败：${e.message ?: "请稍后重试"}",
-                        syncMessage = "学习通课表导入失败：${e.message ?: "请稍后重试"}",
-                    )
-                }
-            }
-        }
-    }
-
-    private fun xuexitongTerm(timetable: XuexitongTimetable): TermSpec {
-        val fallback = TermCalculator.autoTerm(today)
-        val year = Regex("""(\d{4})""").find(timetable.schoolYear)?.value?.toIntOrNull()
-            ?: fallback.xnm
-        val semester = Regex("""\d+""").find(timetable.semester)?.value?.toIntOrNull()
-            ?.takeIf { it in 1..3 }
-            ?: 1
-        return TermSpec(year, semester)
-    }
-
-    private fun xuexitongSchedule(
-        timetable: XuexitongTimetable,
-        term: TermSpec,
-        now: Long,
-    ): CachedSchedule {
-        val courses = timetable.lessons.mapNotNull { lesson ->
-            val weeks = lesson.weeks.filter { it > 0 }.sorted()
-            if (lesson.name.isBlank() || lesson.dayOfWeek !in 1..7 ||
-                lesson.beginNumber < 1 || weeks.isEmpty()
-            ) return@mapNotNull null
-            val end = (lesson.beginNumber + lesson.length - 1).coerceAtLeast(lesson.beginNumber)
-            CourseBlock(
-                name = lesson.name,
-                place = lesson.location,
-                teacher = lesson.teacher,
-                campus = "",
-                dayOfWeek = lesson.dayOfWeek,
-                startPeriod = lesson.beginNumber,
-                endPeriod = end,
-                weeks = weeks,
-                weeksText = compressWeeks(weeks),
-                className = timetable.className,
-            )
-        }
-        return CachedSchedule(
-            xnm = term.xnm,
-            term = term.term,
-            fetchedAt = now,
-            student = StudentInfo(
-                name = timetable.userName,
-                studentId = container.xuexitong.phone(),
-                className = timetable.className,
-            ),
-            courses = courses,
-        )
-    }
-
     fun logout() {
         viewModelScope.launch {
             container.backgroundSyncError.value = null
@@ -558,7 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ 同步
 
-    /** 刷新课表：有保存的教务凭据时走直连，否则使用学习通。 */
+    /** 刷新课表：有保存的教务凭据时走直连。 */
     fun refresh() {
         viewModelScope.launch {
             val s = container.settings.first()
@@ -566,7 +444,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (s.account.isNotBlank() && !password.isNullOrBlank()) {
                 login(s.account, password, s.baseUrl, s.rememberPassword)
             } else {
-                importXuexitongSchedule()
+                _state.update { it.copy(syncing = false, syncMessage = "请先登录教务账号") }
             }
         }
     }
@@ -594,7 +472,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 后台静默同步（定期/手动刷新）：有教务凭据时直连，否则使用学习通。 */
+    /** 后台静默同步（定期/手动刷新）：有教务凭据时直连。 */
     fun sync(term: TermSpec? = null) {
         refresh()
     }
@@ -612,13 +490,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeWidgetCourseKey() =
         _state.update { it.copy(widgetCourseKey = null) }
-
-    /** 系统通知点击 → 首页打开学习通通知中心 */
-    fun requestOpenNotices() = _state.update {
-        it.copy(selectedTab = 0, visitedTabs = it.visitedTabs + 0, openNoticesRequested = true)
-    }
-
-    fun consumeOpenNotices() = _state.update { it.copy(openNoticesRequested = false) }
 
     /** 笔记提醒通知点击 → 首页打开该课程详情 */
     fun openNotesForCourse(course: String) =
@@ -739,6 +610,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.settings.setAnalyticsEnabled(enabled)
         if (enabled) com.fengkao.timetable.data.analytics.Analytics.start(getApplication())
         reloadSettings()
+    }
+
+    /**
+    * 一键清除全部本地数据：设置、账号、密码密文、课表缓存、成绩快照、笔记与配图。
+     *
+     * 由界面在协程里调用，完成后再重启界面（这里的 ViewModel 已经持有旧状态，
+     * 不重启的话屏幕上还是清除前的内容）。清完隐私同意状态也会回到未同意。
+     */
+    suspend fun wipeAllData() {
+        container.gradeRepository.clearSession()
+        container.academicSession.clear()
+        container.cache.clear()
+        container.notes.clear()
+        container.grades.clear()
+        container.settings.clearAll()
     }
 
     /** 添加用户手动课程（本地存储，与教务课表合并显示） */

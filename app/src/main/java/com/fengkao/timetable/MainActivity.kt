@@ -59,15 +59,13 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    /** 桌面 Widget / 学习通通知深链 */
+    /** 桌面 Widget / 笔记提醒深链 */
     private fun handleWidgetIntent(intent: Intent?) {
         when (intent?.action) {
             WidgetClicks.ACTION_OPEN_COURSE -> {
                 val key = intent.getStringExtra(WidgetClicks.EXTRA_COURSE_KEY)
                 if (!key.isNullOrBlank()) viewModel.openCourseFromWidget(key)
             }
-            com.fengkao.timetable.data.xuexitong.XuexitongNotifier.ACTION_OPEN_NOTICES ->
-                viewModel.requestOpenNotices()
             com.fengkao.timetable.notify.NoteReminders.ACTION_OPEN_NOTES ->
                 intent.getStringExtra(com.fengkao.timetable.notify.NoteReminders.EXTRA_COURSE)
                     ?.takeIf { it.isNotBlank() }
@@ -106,7 +104,6 @@ private fun AppRoot(viewModel: MainViewModel) {
             failed = state.firstFetchFailed,
             onRetry = viewModel::retryFirstFetch,
             onSkip = viewModel::skipFirstFetch,
-            onUseXuexitong = viewModel::importXuexitongSchedule,
             message = state.loginError,
         )
 

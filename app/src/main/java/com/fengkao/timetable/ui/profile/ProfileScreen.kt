@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,8 +34,6 @@ import com.fengkao.timetable.ui.collectMainPageState
 
 import com.fengkao.timetable.ui.wash.WashViewModel
 import com.fengkao.timetable.ui.shower.ShowerViewModel
-import com.fengkao.timetable.ui.xuexitong.XuexitongAccountPage
-import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import com.fengkao.timetable.ui.theme.*
 import com.fengkao.timetable.ui.navigation.PageStack
 
@@ -43,12 +42,10 @@ fun ProfileScreen(
     viewModel: MainViewModel,
     showerModel: ShowerViewModel,
     washModel: WashViewModel,
-    xuexitongModel: XuexitongViewModel,
 ) {
     val state = viewModel.collectMainPageState()
     val shower by showerModel.state.collectAsStateWithLifecycle()
     val wash by washModel.state.collectAsStateWithLifecycle()
-    val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val infoModel: ProfileInfoViewModel = composeViewModel()
     val context = LocalContext.current
     val webImportLauncher = rememberLauncherForActivityResult(
@@ -62,6 +59,9 @@ fun ProfileScreen(
     fun back() { stack = popProfilePage(stack) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
+    // 「一键清除数据」：不可撤销，单独一个确认框，不和登录 / 退出那套混在一起
+    var confirmWipe by remember { mutableStateOf(false) }
+    val wipeScope = rememberCoroutineScope()
     val s = state.settings
     val student = state.schedule?.student
     val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
@@ -96,7 +96,7 @@ fun ProfileScreen(
                         SettingsItem("课程表设置", Icons.Outlined.CalendarMonth, "学期、上课时间、显示设置", divider = true) { go(ProfilePage.SCHEDULE) }
                         SettingsItem("同步与数据", Icons.Outlined.Sync, "教务同步、自动更新") { go(ProfilePage.SYNC) }
                     }
-                    SettingsSection("校园服务") { SettingsItem("校园服务账户", Icons.Outlined.Shower, "教务 · 洗澡 · 洗衣 · 学习通") { go(ProfilePage.SERVICES) } }
+                    SettingsSection("校园服务") { SettingsItem("校园服务账户", Icons.Outlined.Shower, "教务 · 洗澡 · 洗衣") { go(ProfilePage.SERVICES) } }
 
                     SettingsSection("其他") {
                         SettingsItem("应用设置", Icons.Outlined.Settings, divider = true) { go(ProfilePage.APP) }
@@ -112,7 +112,6 @@ fun ProfileScreen(
                     }
                     SettingsSection {
                         SettingsItem("个人信息", Icons.Outlined.Person, divider = true) { go(ProfilePage.PERSONAL_INFO) }
-                        SettingsItem("学习通账户", Icons.Outlined.Notifications) { go(ProfilePage.XUEXITONG) }
                     }
                     SettingsSection(danger = true) {
                         SettingsItem("退出当前用户", Icons.AutoMirrored.Outlined.Logout, danger = true,
@@ -126,7 +125,7 @@ fun ProfileScreen(
                         SettingsValue("专业", student?.major.orEmpty()); SettingsValue("年级", student?.grade.orEmpty())
                         SettingsValue("学院", student?.department.orEmpty()); SettingsValue("班级", student?.className.orEmpty())
                     }
-                    SettingsHint(if (student == null) "暂无学生信息，完成学习通同步后会自动显示" else "个人信息来自学习通课表，本页仅展示当前学生身份")
+                    SettingsHint(if (student == null) "暂无学生信息，完成教务同步后会自动显示" else "个人信息来自教务课表，本页仅展示当前学生身份")
                 }
                 ProfilePage.TEACHING_ACCOUNT -> TeachingAccountPage(state, viewModel) {
                     webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
@@ -159,8 +158,6 @@ fun ProfileScreen(
                     SettingsSection {
                         SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
                             "每 ${SyncScheduler.PERIOD_MINUTES} 分钟后台自动同步；关闭后只手动同步", s.autoSync, viewModel::setAutoSync, divider = true)
-                        SettingsItem("从学习通导入课表", Icons.Outlined.MenuBook,
-                            "使用学习通课程表覆盖本地课表", divider = true) { viewModel.importXuexitongSchedule() }
                         SettingsItem("从教务网页导入课表", Icons.Outlined.Language,
                             "普洱学院网页登录 · 不保存密码", divider = true) {
                             webImportLauncher.launch(Intent(context, com.fengkao.timetable.ui.login.ScheduleWebImportActivity::class.java))
@@ -170,11 +167,9 @@ fun ProfileScreen(
                 }
                 ProfilePage.TEACHING_SYNC -> {
                     SettingsSection {
-                        SettingsValue("学习通账号", maskAccount(xuexitong.phone))
-                        SettingsValue("数据来源", "学习通课程表")
                         SettingsItem("教务系统地址", Icons.Outlined.Language, value = hostOf(s.baseUrl)) { editor = "url" }
                     }
-                    SettingsHint("默认登录学习通后自动同步课表；网页导入仅作为备用，不保存教务密码。")
+                    SettingsHint("登录教务后自动同步课表；网页导入仅作为备用，不保存教务密码。")
                     SettingsHint("当前学校适配引擎固定连接普洱学院教务系统 jwxt.peu.edu.cn；地址设置保留原有保存行为，修改不会切换学校适配。")
                 }
                 ProfilePage.SERVICES -> {
@@ -182,14 +177,12 @@ fun ProfileScreen(
                         AccountItem("教务系统账户", Icons.Outlined.School, maskAccount(s.account), state.loggedIn,
                             state.loginBusy || state.syncing || state.backgroundSyncing, { go(ProfilePage.TEACHING_ACCOUNT) }, divider = true)
                         AccountItem("洗澡账户", Icons.Outlined.Shower, maskAccount(shower.phone), shower.loggedIn, shower.busy, { go(ProfilePage.SHOWER) }, divider = true)
-                        AccountItem("洗衣账户", Icons.Outlined.LocalLaundryService, maskAccount(wash.phone), wash.loggedIn, wash.busy, { go(ProfilePage.LAUNDRY) }, divider = true)
-                        AccountItem("学习通账户", Icons.Outlined.Notifications, maskAccount(xuexitong.phone), xuexitong.loggedIn && !xuexitong.sessionExpired, xuexitong.busy, { go(ProfilePage.XUEXITONG) })
+                        AccountItem("洗衣账户", Icons.Outlined.LocalLaundryService, maskAccount(wash.phone), wash.loggedIn, wash.busy, { go(ProfilePage.LAUNDRY) })
                     }
-                    SettingsHint("分别管理教务、校园洗澡、洗衣与学习通通知账户")
+                    SettingsHint("分别管理教务、校园洗澡与洗衣账户")
                 }
                 ProfilePage.SHOWER -> ShowerAccountPage(shower, showerModel) { confirm = it }
                 ProfilePage.LAUNDRY -> WashAccountPage(wash, washModel) { confirm = it }
-                ProfilePage.XUEXITONG -> XuexitongAccountPage(xuexitong, xuexitongModel)
                 ProfilePage.APP -> {
                     SettingsSection {
                         SettingsItem("外观", Icons.Outlined.DarkMode, value = ThemeMode.of(s.themeMode).label,
@@ -210,19 +203,62 @@ fun ProfileScreen(
                         SettingsSwitchItem("预测性返回手势", Icons.Outlined.Swipe, "返回时随手势预览上一页，可取消返回", s.predictiveBack, viewModel::setPredictiveBack)
                     }
                     SettingsHint("连接设置与同步与数据使用同一份配置")
+                    SettingsSection {
+                        SettingsItem(
+                            "清除所有数据",
+                            Icons.Outlined.DeleteForever,
+                            "退出全部账户，删除本机课表、成绩、笔记与设置",
+                            onClick = { confirmWipe = true },
+                        )
+                    }
+                    SettingsHint("清除后不可恢复，账号需要重新登录，隐私同意状态也会重置。")
                 }
                 ProfilePage.ABOUT -> AboutPage(
                     openLicenses = { go(ProfilePage.LICENSES) },
+                    openDisclaimer = { go(ProfilePage.DISCLAIMER) },
                     state = state,
                     onCheckUpdate = { viewModel.checkUpdate(manual = true) },
                     onOpenUpdate = { com.fengkao.timetable.ui.update.openUpdatePage(context, it) },
                 )
                 ProfilePage.LICENSES -> LicensesPage(infoModel)
+                ProfilePage.DISCLAIMER -> com.fengkao.timetable.ui.privacy.DisclaimerPage()
             }
         }
         }
         }
         ProfileEditors(editor, s, start, viewModel) { editor = null }
+        if (confirmWipe) {
+            AlertDialog(
+                onDismissRequest = { confirmWipe = false },
+                title = { Text("清除所有数据？") },
+                text = {
+                    Text(
+                        "将删除本机保存的全部内容：教务、洗澡、洗衣的登录凭据，课表缓存、成绩快照、" +
+                            "课程笔记与配图，以及所有设置项。\n\n" +
+                            "此操作不可撤销，清除后需要重新登录。"
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmWipe = false
+                        wipeScope.launch {
+                            runCatching { viewModel.wipeAllData() }
+                            // ViewModel 手里还攥着清除前的状态，不重启界面会继续显示旧数据
+                            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                            intent?.addFlags(
+                                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                            )
+                            context.startActivity(intent)
+                            (context as? android.app.Activity)?.finishAffinity()
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }
+                    }) { Text("立即清除", color = DangerFg) }
+                },
+                dismissButton = { TextButton(onClick = { confirmWipe = false }) { Text("取消") } },
+                containerColor = CardWhite,
+            )
+        }
         confirm?.let { action ->
             val user = action == "user"
             val showerAction = action.startsWith("shower")

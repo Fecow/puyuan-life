@@ -22,8 +22,8 @@ android {
         // 1.0.0 → 10000，1.0.1 → 10001，1.2.3 → 10203。
         // Android 只认 versionCode 判断能否覆盖安装，它不递增时装新包会被系统拒绝。
         // 发布脚本 tools/release.sh 会同时改这两行。
-        versionCode = 10014
-        versionName = "1.0.14"
+        versionCode = 10016
+        versionName = "1.0.16"
         manifestPlaceholders["appName"] = "普院生活"
 
         // 自建更新源。留空则客户端跳过自动检查（手动检查会提示未配置），
@@ -119,6 +119,22 @@ android {
     // 如果日后需要给模拟器出 release，把上面 defaultConfig.ndk 改成 isRelease 时仍含两个 ABI，
     // 并解除这行注释启用 splits + androidComponents 的 versionCode 偏移。
 
+    // 对齐 youwu 2.0 的资源瘦身：本应用只提供中文界面，剔除依赖库携带的其他语言资源与无用元数据。
+    androidResources {
+        localeFilters += listOf("zh", "en")
+    }
+    packaging {
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/*.version",
+                "META-INF/androidx.*.version",
+                "META-INF/com.google.*",
+            )
+        }
+    }
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
@@ -137,7 +153,7 @@ kotlin {
     }
 }
 
-// 旧版 Chaquopy/Python 教务直连已移除；默认课表来源为学习通，网页导入由 WebView 完成。
+// 旧版 Chaquopy/Python 教务直连已移除；现在使用原生 KCAS 登录与教务接口，网页导入由 WebView 完成。
 // 构建不再需要 Python 3.13、vendor wheel 或 Chaquopy 的 pip 补丁脚本。
 
 dependencies {

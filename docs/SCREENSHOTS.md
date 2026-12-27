@@ -38,7 +38,6 @@ adb exec-out screencap -p > schedule.png
 | 空闲教室（多节次组合查询） | `classrooms.png` |
 | 考试信息（学期切换 + 考试安排） | `exams.png` |
 | 班级课表查询（四级级联） | `class-table.png` |
-| 学习通通知中心 | `notices.png` |
 | 我的页面 | `profile.png` |
 | 桌面小组件（2×2 与 4×2） | `widget.png` |
 

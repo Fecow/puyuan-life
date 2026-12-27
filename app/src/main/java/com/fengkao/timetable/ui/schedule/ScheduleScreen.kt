@@ -121,12 +121,6 @@ import com.fengkao.timetable.ui.theme.CoursePalette
 import com.fengkao.timetable.ui.theme.paletteFor
 import com.fengkao.timetable.ui.theme.paletteMapForCourses
 import com.fengkao.timetable.ui.service.ServiceMessage
-import com.fengkao.timetable.ui.xuexitong.NextClassUi
-import com.fengkao.timetable.ui.xuexitong.NoticeCenterSheet
-import com.fengkao.timetable.ui.xuexitong.SmartNoticeCard
-import com.fengkao.timetable.ui.xuexitong.XuexitongLauncher
-import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
-import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -157,9 +151,8 @@ private val CardTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel) {
+fun ScheduleScreen(viewModel: MainViewModel) {
     val state = viewModel.collectMainPageState()
-    val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val active = LocalPageActive.current
     val context = LocalContext.current
 
@@ -167,7 +160,7 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     var showSearch by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showClassSheet by remember { mutableStateOf(false) }
-    // 分析（课程异动 + 课表统计）：2026-12-05 从「我的 → 同步与数据」挪到课程页加号旁边
+    // 分析（课表统计 + 学费换算）：入口在课程页加号旁边
     var showInsights by remember { mutableStateOf(false) }
     // 画布排课模式：复用主课表本身做编辑器（不是再弹一个填表抽屉）
     var arrange by remember { mutableStateOf<ArrangeState?>(null) }
@@ -177,22 +170,8 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { setArrangeMode(false) }
     }
-    var showNoticeCenter by remember { mutableStateOf(false) }
-    var showXuexitongLogin by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<CourseBlock?>(null) }
-    // 「改课表」预填：从课表异动卡把新时间/地点带进添加课程表单，用户确认后才落库
-    var pendingChange by remember { mutableStateOf<com.fengkao.timetable.data.xuexitong.ScheduleChange?>(null) }
 
-    LaunchedEffect(active) { if (active) xuexitongModel.enter() }
-    LaunchedEffect(state.openNoticesRequested) {
-        if (state.openNoticesRequested) {
-            showNoticeCenter = true
-            viewModel.consumeOpenNotices()
-        }
-    }
-    LaunchedEffect(xuexitong.loggedIn, xuexitong.sessionExpired) {
-        if (xuexitong.loggedIn && !xuexitong.sessionExpired) showXuexitongLogin = false
-    }
 
     val settings = state.settings
     val term = state.term ?: TermCalculator.autoTerm()
@@ -228,48 +207,6 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     // 卡片内容的折射源（与底栏完全同机制）
     val scheduleBackdrop = rememberLayerBackdrop()
 
-    // 一级信息：正在上 / 下一节课状态（每 30 秒刷新）
-    val nowClock by produceState(initialValue = LocalTime.now(), active) {
-        if (!active) return@produceState
-        value = LocalTime.now()
-        while (true) {
-            kotlinx.coroutines.delay(30_000)
-            value = LocalTime.now()
-        }
-    }
-    // 待办倒计时也要跟着走：「还剩 3 小时」不能停在打开页面的那一刻
-    val nowMillis by produceState(initialValue = System.currentTimeMillis(), active) {
-        if (!active) return@produceState
-        value = System.currentTimeMillis()
-        while (true) {
-            kotlinx.coroutines.delay(60_000)
-            value = System.currentTimeMillis()
-        }
-    }
-    val courseStatus = remember(nowClock, courses, settings.hiddenCourses, today, termStart, settings.termWeeks, periodTimes) {
-        computeCourseStatus(
-            courses = courses,
-            hidden = settings.hiddenCourses,
-            today = today,
-            now = nowClock,
-            termStart = termStart,
-            termWeeks = settings.termWeeks,
-            pts = periodTimes,
-        )
-    }
-    val nextClassUi = courseStatus?.let {
-        NextClassUi(
-            statusTitle = it.title,
-            courseName = it.name,
-            timeText = it.timeText,
-            place = it.place,
-            startTime = it.timeText.substringBefore("–").substringBefore("-").trim(),
-            teacher = it.teacher,
-            dayPeriod = it.dayPeriod,
-            autoFocus = it.autoFocus,
-        )
-    }
-
     Column(
         Modifier
             .fillMaxSize()
@@ -281,28 +218,6 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
     ) {
         if (arrange == null) {
         Spacer(Modifier.height(10.dp))
-
-        // ---- 智能双模卡片：学习通通知 / 临近上课 ----
-
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            SmartNoticeCard(
-                notices = xuexitong.notices,
-                locallyReadIds = xuexitong.locallyReadIds,
-                unreadCount = xuexitong.unreadCount,
-                loggedIn = xuexitong.loggedIn,
-                sessionExpired = xuexitong.sessionExpired,
-                lastFetchAt = xuexitong.lastFetchAt,
-                courses = courses,
-                nextClass = nextClassUi,
-                tasks = xuexitong.tasks,
-                now = nowMillis,
-                changesCount = xuexitong.changes.size,
-                // 与底栏同一套 backdrop：卡片边缘的折射反射课表内容
-                backdrop = scheduleBackdrop,
-                onOpenCenter = { showNoticeCenter = true },
-                onConnect = { showXuexitongLogin = true },
-            )
-        }
 
         // ---- 周次上下文（二级信息） ----
         Row(
@@ -415,62 +330,6 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
         }
     }
 
-    // ---- 学习通通知中心抽屉 ----
-    if (showNoticeCenter) {
-        NoticeCenterSheet(
-            notices = xuexitong.notices,
-            locallyReadIds = xuexitong.locallyReadIds,
-            archivedIds = xuexitong.archivedIds,
-            doneTaskKeys = xuexitong.doneTaskKeys,
-            unreadCount = xuexitong.unreadCount,
-            lastFetchAt = xuexitong.lastFetchAt,
-            loggedIn = xuexitong.loggedIn,
-            sessionExpired = xuexitong.sessionExpired,
-            busy = xuexitong.busy,
-            courses = courses,
-            onDismiss = { showNoticeCenter = false },
-            onRefresh = { xuexitongModel.refresh() },
-            onMarkAllRead = { xuexitongModel.markAllRead() },
-            onMarkRead = xuexitongModel::markRead,
-            onArchive = xuexitongModel::archive,
-            onUnarchive = xuexitongModel::unarchive,
-            onArchiveRead = { xuexitongModel.archiveRead() },
-            onTaskDone = { key, done -> xuexitongModel.setTaskDone(key, done) },
-            onConnect = {
-                showNoticeCenter = false
-                showXuexitongLogin = true
-            },
-            onOpenChaoxing = { XuexitongLauncher.open(context) },
-            now = nowMillis,
-            onApplyChange = { change ->
-                pendingChange = change
-                showNoticeCenter = false
-                // 直接进画布排课：调课通知的新时间会作为幽灵块涂在课表上
-                arrange = buildArrangeState(change, courses, settings.termWeeks, termStart)
-                pendingChange = null
-            },
-        )
-    }
-
-    // ---- 学习通登录 ----
-    if (showXuexitongLogin) {
-        ModalBottomSheet(
-            onDismissRequest = { showXuexitongLogin = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SheetColor,
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-                XuexitongLogin(
-                    state = xuexitong,
-                    model = xuexitongModel,
-                    showHeading = true,
-                    submitLabel = if (xuexitong.sessionExpired) "重新登录学习通" else "登录学习通",
-                )
-                ServiceMessage(xuexitong.message, xuexitong.error)
-            }
-        }
-    }
-
     // ---- "+" 面板 ----
     if (showPlusSheet) {
         ModalBottomSheet(
@@ -483,7 +342,7 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
                 Spacer(Modifier.height(8.dp))
                 PlusAction(Icons.Outlined.Checkroom, "添加课程") {
                     showPlusSheet = false
-                    arrange = buildArrangeState(null, courses, settings.termWeeks, termStart)
+                    arrange = buildArrangeState(courses, settings.termWeeks, termStart)
                 }
                 PlusAction(Icons.Filled.Search, "搜索课程") { showPlusSheet = false; showSearch = true }
                 PlusAction(Icons.Outlined.School, "班级课表查询") { showPlusSheet = false; showClassSheet = true }
@@ -499,7 +358,7 @@ fun ScheduleScreen(viewModel: MainViewModel, xuexitongModel: XuexitongViewModel)
         }
     }
 
-    // ---- 分析：课程异动 + 课表统计 ----
+            // ---- 分析：课表统计 ----
     if (showInsights) {
         ModalBottomSheet(
             onDismissRequest = { showInsights = false },
@@ -1109,33 +968,15 @@ private fun computeCourseStatus(
  * - 从「+ 添加课程」进来时，自动找当天最近的一个空位作为起点。
  */
 private fun buildArrangeState(
-    change: com.fengkao.timetable.data.xuexitong.ScheduleChange?,
     courses: List<CourseBlock>,
     termWeeks: Int,
     termStart: LocalDate,
 ): ArrangeState {
-    val known = change != null && change.applicable
-    val day = if (known) change?.toDate?.dayOfWeek?.value else null
-    val start = if (known) change?.toStartPeriod else null
-    val end = if (known) change?.toEndPeriod else null
-    val slot = if (day != null && start != null) {
-        ArrangeSlot(day, start, (end ?: start).coerceAtLeast(start))
-    } else {
-        // 没有指定时间：从今天这一列往下找一段两节的空位
-        val todayDay = TermCalculator.today().dayOfWeek.value
-        firstFreeSlot(courses, todayDay)
-    }
-    val week = if (known) {
-        TermCalculator.weekOf(termStart, change?.toDate ?: TermCalculator.today())
-            .coerceIn(1, termWeeks)
-    } else null
+    val todayDay = TermCalculator.today().dayOfWeek.value
     return ArrangeState(
         courses = courses,
         termWeeks = termWeeks,
-        prefillName = change?.courseName.orEmpty(),
-        prefillPlace = if (known) change?.place.orEmpty() else "",
-        prefillSlots = listOf(slot),
-        prefillWeek = week,
+        prefillSlots = listOf(firstFreeSlot(courses, todayDay)),
     )
 }
 

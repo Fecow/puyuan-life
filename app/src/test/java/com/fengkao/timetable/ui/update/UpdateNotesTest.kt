@@ -11,12 +11,12 @@ class UpdateNotesTest {
     fun `cleans markdown markers`() {
         val raw = """
             # 泥石 1.2.0
-            这一版新增了通知中心。
+            这一版优化了课表同步。
 
-            ## 新增：学习通通知中心
-            - **待办**：作业考试自动列入
+            ## 新增：教务课表同步
+            - **课表**：自动同步本学期课程
             * `POST_NOTIFICATIONS` 权限
-            - 参考 [Xuexitong-mcp](https://github.com/DanMo661/Xuexitong-mcp) 的实现
+            - 参考 [示例项目](https://github.com/example/demo) 的实现
         """.trimIndent()
         val out = cleanNotes(raw)
         assertFalse(out.contains("**"))
@@ -26,11 +26,11 @@ class UpdateNotesTest {
         assertEquals(
             listOf(
                 "泥石 1.2.0",
-                "这一版新增了通知中心。",
-                "新增：学习通通知中心",
-                "· 待办：作业考试自动列入",
+                "这一版优化了课表同步。",
+                "新增：教务课表同步",
+                "· 课表：自动同步本学期课程",
                 "· POST_NOTIFICATIONS 权限",
-                "· 参考 Xuexitong-mcp 的实现",
+                "· 参考 示例项目 的实现",
             ),
             out.lines(),
         )

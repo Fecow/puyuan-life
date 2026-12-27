@@ -5,7 +5,7 @@
 它是在两个上游项目的基础上组合改造而成，两者都是 MIT 许可，署名必须保留：
 
 - 有梧（youwu）  https://github.com/f3ngka0/youwu
-  课程表、学习通通知、课程笔记、课程桌面组件，以及洗澡（趣智校园登录、蓝牙水控、
+  课程表、课程笔记、课程桌面组件，以及洗澡（趣智校园登录、蓝牙水控、
   嵌套 MD5 签名、AES 结算写回）来自该项目。
 
 - 泥石（nishi）  https://github.com/gulijushi-svg/nishi
@@ -13,7 +13,7 @@
 
 本项目的改动：移除喝水（慧生活798）与宿舍电费两个模块；服务页改为「洗澡 / 洗衣」；
 服务页公共骨架从 ui/water 提到 ui/service；教务登录由正方表单提交改为金智 CAS。
-被移除模块的第三方署名（life-798 的饮水协议、Chaquopy 的 school-sdk）已一并删除，
+被移除模块的第三方署名（life-798 的饮水协议、Chaquopy 的 school-sdk、学习通通知的 Xuexitong-mcp）已一并删除，
 因为对应代码不再包含在本项目中。
 
 按 MIT 分发本项目时，需要连同下面所有署名与许可原文一起保留。
@@ -22,7 +22,7 @@
 - Apache-2.0：AndroidX / Jetpack Compose / DataStore / WorkManager、Kotlin 与
   kotlinx.serialization、OkHttp / Okio、desugar_jdk_libs、zxing-android-embedded、
   Retrofit / converter-gson、backdrop / shapes
-- MIT：QuickieExtended、jsoup、Xuexitong-mcp
+- MIT：QuickieExtended、jsoup
 - JSON License：org.json（Android 内置）
 - Alipay SDK：支付宝开放平台 SDK，遵循其自有的开放平台许可
 
@@ -140,34 +140,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Xuexitong-mcp: https://github.com/DanMo661/Xuexitong-mcp
-
-The learning-notice login flow (passport2.chaoxing.com/fanyalogin) and notice-center
-protocol (notice.chaoxing.com/pc/notice/getNoticeList) are adapted from Xuexitong-mcp.
-
-MIT License
-
-Copyright (c) 2026 Wu Jiale
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
 
 ## Apache License 2.0
 

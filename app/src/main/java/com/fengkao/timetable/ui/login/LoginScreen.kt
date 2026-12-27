@@ -63,26 +63,16 @@ import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
-import com.fengkao.timetable.ui.xuexitong.XuexitongLogin
-import com.fengkao.timetable.ui.xuexitong.XuexitongViewModel
 
 @Composable
 fun LoginScreen(viewModel: MainViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val xuexitongModel: XuexitongViewModel = viewModel()
-    val xuexitong by xuexitongModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val webImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.reloadAfterWebImport()
     }
-    LaunchedEffect(xuexitong.loggedIn) {
-        if (xuexitong.loggedIn && state.schedule?.courses.isNullOrEmpty() != false) {
-            viewModel.importXuexitongSchedule()
-        }
-    }
-
     Box(
         Modifier.fillMaxSize().background(com.fengkao.timetable.ui.theme.SageBg)
     ) {
@@ -115,26 +105,6 @@ fun LoginScreen(viewModel: MainViewModel) {
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text("使用教务网页登录导入", color = BrandGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            Spacer(Modifier.height(18.dp))
-            Text("其他登录方式", color = InkGray, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-            Spacer(Modifier.height(8.dp))
-            XuexitongLogin(
-                state = xuexitong,
-                model = xuexitongModel,
-                showHeading = false,
-                submitLabel = "使用学习通登录",
-            )
-            xuexitong.message?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    it,
-                    color = if (xuexitong.error) MaterialTheme.colorScheme.error else InkMid,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
 
             state.syncMessage?.let {

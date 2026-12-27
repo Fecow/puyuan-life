@@ -56,7 +56,6 @@ fun FetchProgressScreen(
     failed: Boolean,
     onRetry: () -> Unit,
     onSkip: () -> Unit,
-    onUseXuexitong: (() -> Unit)? = null,
     message: String? = null,
 ) {
     // 日志区自动滚到最底部（最新一条始终可见）
@@ -179,11 +178,6 @@ fun FetchProgressScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
                     ) {
                         Text("重试")
-                    }
-                }
-                if (onUseXuexitong != null) {
-                    TextButton(onClick = onUseXuexitong, modifier = Modifier.fillMaxWidth()) {
-                        Text("改用学习通课表导入", color = BrandGreen, fontSize = 13.sp)
                     }
                 }
                 if (message != null) {

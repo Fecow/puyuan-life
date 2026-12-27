@@ -42,6 +42,12 @@ class CourseNoteStore(context: Context) {
         }
     }
 
+    /** 清掉全部笔记与配图（「一键清除数据」用） */
+    fun clear() {
+        runCatching { file.delete() }
+        runCatching { imageDir.listFiles()?.forEach { it.delete() } }
+    }
+
     fun upsert(note: CourseNote) {
         val next = all().toMutableList()
         val index = next.indexOfFirst { it.id == note.id }

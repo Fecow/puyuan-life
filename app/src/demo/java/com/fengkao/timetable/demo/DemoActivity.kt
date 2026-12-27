@@ -49,10 +49,6 @@ class DemoActivity : ComponentActivity() {
                 container.cache.save(CachedSchedule(term.xnm, term.term, now,
                     StudentInfo("演示同学", "DEMO-STUDENT", "24计算机科学与技术1班",
                         "电子信息与人工智能学院", "计算机科学与技术", "2026"), courses))
-                container.changes.save(listOf(
-                    CourseChange(ChangeType.CHANGED, "数据结构", "本周四 3–5 节 · 明科楼 512 → 周五 3–4 节", now),
-                    CourseChange(ChangeType.ADDED, "中国传统文化", "周四 8–9 节 · 图书馆 报告厅", now),
-                ))
                 container.settings.setCourseMeta("数据结构", CourseMeta(CourseType.MAJOR, 6.0, true))
                 container.settings.setCourseMeta("高等数学（上）", CourseMeta(CourseType.MAJOR, 6.0, true))
                 container.settings.setCourseMeta("程序设计基础实验", CourseMeta(CourseType.EXP, 2.0))
@@ -62,15 +58,6 @@ class DemoActivity : ComponentActivity() {
                     BusyBlock(1, "班级例会", 9, 1280, 1350),
                     BusyBlock(3, "程序设计竞赛集训", 10, 1140, 1290),
                 ))
-                // 学习通通知样例：待办 / 课表异动 / 原文三层都有内容可看。
-                // 直接写 store 而不改仓库：release 变体里不存在任何 demo 注入入口。
-                val notices = DemoFixtures.notices(now)
-                com.fengkao.timetable.data.xuexitong.XuexitongStore(this@DemoActivity).apply {
-                    saveLogin("DEMO-STUDENT", "", "[]")
-                    saveNotices(notices)
-                    setLastFetchAt(now - 3 * 60_000L)
-                    setBaselineDone()
-                }
                 // 课程笔记：作业 / 笔记 / 考点三类各一条，含两条提醒。
                 // 先清空再写，否则每次启动都会多出一批新 UUID 的重复笔记。
                 container.notes.all().forEach { container.notes.delete(it.id) }

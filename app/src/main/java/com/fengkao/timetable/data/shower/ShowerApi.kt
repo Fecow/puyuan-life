@@ -12,12 +12,21 @@ import java.math.BigDecimal
 import com.fengkao.timetable.data.shower.ble.BleSignBuilder
 import com.fengkao.timetable.data.shower.ble.DeviceQueryState
 
-data class ShowerAuth(val loginCode: String, val userId: String, val accountId: String, val projectId: String, val phone: String) {
-    fun json() = JSONObject().put("loginCode", loginCode).put("userId", userId).put("accountId", accountId).put("projectId", projectId).put("phone", phone)
+/** 官方 Android 客户端标识（对齐 youwu 2.0.2；登录、余额等普通接口使用）。 */
+internal const val QZXY_CLIENT_VERSION = "6.5.31"
+
+data class ShowerAuth(val loginCode: String, val userId: String, val accountId: String, val projectId: String, val phone: String,
+    /**
+     * 新版登录响应会下发 `v3LoginCode`。有它时蓝牙三接口走新版 `/order/bluetooth/app/...` 通道
+     * （Android 6.5.31 正常标识）；没有它的旧会话继续走旧接口 + iOS 兼容覆写，保证覆盖升级后不用重登。
+     */
+    val newBleApi: Boolean = false) {
+    fun json() = JSONObject().put("loginCode", loginCode).put("userId", userId).put("accountId", accountId).put("projectId", projectId).put("phone", phone).put("newBleApi", newBleApi)
     fun fields() = mapOf("loginCode" to loginCode, "userId" to userId, "accountId" to accountId,
-        "projectId" to projectId, "telephone" to phone, "telPhone" to phone, "phoneSystem" to "android", "version" to "6.5.28")
+        "projectId" to projectId, "telephone" to phone, "telPhone" to phone, "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION)
     companion object {
-        fun from(json: JSONObject) = ShowerAuth(json.getString("loginCode"), json.getString("userId"), json.getString("accountId"), json.getString("projectId"), json.getString("phone"))
+        fun from(json: JSONObject) = ShowerAuth(json.getString("loginCode"), json.getString("userId"), json.getString("accountId"), json.getString("projectId"), json.getString("phone"),
+            json.optBoolean("newBleApi", false))
     }
 }
 
@@ -43,14 +52,30 @@ data class ShowerBleRate(val data: ByteArray, val consumeDate: String, val order
 data class ShowerBleUpload(val clData: String)
 class ShowerSessionExpired : IOException("洗澡账户登录已失效，请重新登录")
 
+/**
+ * 旧版蓝牙水表通道兼容参数（对齐上游 linyu v3.2.2，2026-12-15）。
+ *
+ * 服务端自 2026-12 起对旧蓝牙接口（`bluetooth/rateOrder`、`bluetooth/data`、`bluetooth/fail`）
+ * 拦截 Android 旧客户端标识（报「系统版本错误，请更新到最新版本」），仅对 iOS 高版本放行。
+ * `phoneSystem` / `version` 不参与业务签名（签名只用 loginCode、telephone、deviceId、
+ * xfModel、randomNumber、xfData 等业务字段），因此仅对这三个接口覆写平台与版本字段，
+ * 其他接口继续保持 Android 原值。
+ */
+internal const val BLE_COMPAT_PHONE_SYSTEM = "ios"
+internal const val BLE_COMPAT_VERSION = "6.5.34"
+
+internal fun bleCompatAuth(auth: Map<String, String>): Map<String, String> =
+    auth + mapOf("phoneSystem" to BLE_COMPAT_PHONE_SYSTEM, "version" to BLE_COMPAT_VERSION)
+
 /** 趣智校园协议，参考 MIT 许可的 yehu-imei/linyu。控制请求禁止自动重试。 */
 class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
     private val client: OkHttpClient = OkHttpClient.Builder().retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()) {
     fun call(path: String, fields: Map<String, String>, post: Boolean, auth: ShowerAuth? = null,
-        allowUsing: Boolean = false, acceptedCodes: Set<Int> = emptySet()): JSONObject {
+        allowUsing: Boolean = false, acceptedCodes: Set<Int> = emptySet(),
+        authFields: Map<String, String>? = null): JSONObject {
         val url = (baseUrl.trimEnd('/') + path).toHttpUrl().newBuilder()
-        val all = (auth?.fields().orEmpty() + fields)
+        val all = ((authFields ?: auth?.fields()).orEmpty() + fields)
         val builder = Request.Builder().header("Accept", "application/json")
         if (auth != null) builder.header("Config-Project", auth.projectId).header("Config-Keys",
             "module_list,advertise_type,question_list,service_phone_list,banner_list_app,activity_list_app,aliCard_popup_config")
@@ -64,7 +89,7 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
                 if ((allowUsing && json.optInt("errorCode") == 307) || json.optInt("errorCode") in acceptedCodes) return@use json
                 val message = json.optString("errorMessage").takeUnless { it.isBlank() || it == "null" }
                     ?: json.optString("msg", "操作失败").takeUnless { it == "null" } ?: "操作失败"
-                if (auth != null && (message.contains("登录") || message.contains("token", true) || message.contains("认证") || message.contains("过期"))) throw ShowerSessionExpired()
+                if (auth != null && isSessionExpiredMessage(message)) throw ShowerSessionExpired()
                 throw IOException(message)
             }
             json
@@ -103,13 +128,18 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         }
         throw last ?: IOException("洗澡服务连接失败")
     }
-    fun sendSms(phone: String) { call("/user/verification/code/get", mapOf("telephone" to phone, "secret" to smsSecret(phone), "typeId" to "3", "platform" to "1"), false) }
+    fun sendSms(phone: String) { call("/user/verification/code/get", mapOf("telephone" to phone, "secret" to smsSecret(phone), "typeId" to "3", "platform" to "1",
+        "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION), false) }
     fun login(phone: String, secret: String, sms: Boolean): ShowerAuth {
-        val fields = mapOf("telephone" to phone, "phoneSystem" to "android", "version" to "6.5.28", "type" to if (sms) "5" else "0") +
+        val fields = mapOf("telephone" to phone, "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION, "type" to if (sms) "5" else "0") +
             if (sms) mapOf("smsCode" to secret) else mapOf("password" to passwordHash(secret))
         val data = call(if (sms) "/user/registerAndLogin" else "/user/login", fields, true).getJSONObject("data")
         val account = data.getJSONObject("userAccount")
-        val auth = ShowerAuth(data.optString("loginCode"), data.optString("userId"), account.optString("accountId"), account.optString("projectId"), phone)
+        // 新版登录响应把会话密钥放在 v3LoginCode，旧字段仍保留以兼容部分学校。
+        val v3Code = data.optString("v3LoginCode").takeUnless { it.isBlank() || it == "null" }.orEmpty()
+        val sessionCode = v3Code.ifBlank { data.optString("loginCode") }
+        val auth = ShowerAuth(sessionCode, data.optString("userId"), account.optString("accountId"), account.optString("projectId"), phone,
+            newBleApi = v3Code.isNotBlank())
         require(listOf(auth.loginCode, auth.userId, auth.accountId, auth.projectId).all { it.isNotBlank() && it != "null" && it != "0" }) { "登录信息不完整，请先在趣智校园完成学校账户绑定" }
         return auth
     }
@@ -150,29 +180,44 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         require(device.deviceId > 0 && device.controlMac.matches(Regex("[0-9A-F]{12}"))) { "设备信息不完整，请重新绑定" }
         val signature = BleSignBuilder.signRateOrder(auth.loginCode, auth.phone, device.deviceId.toString(), "0", state.randomNumber)
             ?: throw IOException("蓝牙请求签名失败")
-        val data = call("/order/downRate/bluetooth/rateOrder", mapOf(
+        // 新版正式接口（youwu 2.0.2）：Android 6.5.31 正常标识；旧会话仍走旧接口 + iOS 兼容覆写。
+        val path = if (auth.newBleApi) "/order/bluetooth/app/downRate/rateOrder" else "/order/downRate/bluetooth/rateOrder"
+        val data = call(path, mapOf(
             "deviceId" to device.deviceId.toString(), "macAddress" to device.controlMac,
             "macType" to BleSignBuilder.macType(state.devType, state.a1),
             "bigTypeId" to device.bigTypeId.toString(), "smallTypeId" to device.smallTypeId.toString(),
             "protocolType" to state.protocolType, "randomNumber" to state.randomNumber.lowercase(),
-            "xfModel" to "0", "signature" to signature), true, auth).optJSONObject("data")
+            "xfModel" to "0", "signature" to signature), true, auth,
+            authFields = if (auth.newBleApi) auth.fields() else bleCompatAuth(auth.fields())).optJSONObject("data")
             ?: throw IOException("服务未返回蓝牙费率")
         val raw = com.fengkao.timetable.data.shower.ble.BleFrame.fromHex(data.optString("downData"))
             ?.takeIf { it.isNotEmpty() } ?: throw IOException("服务返回的蓝牙费率无效")
         return ShowerBleRate(raw, data.optString("consumeDate"),
             data.optString("orderNo").takeUnless { it == "null" }.orEmpty().ifBlank { data.optString("liquidOrderNo").takeUnless { it == "null" }.orEmpty() })
     }
-    fun bleUpload(auth: ShowerAuth, state: DeviceQueryState, payload: ByteArray): ShowerBleUpload {
+    fun bleUpload(auth: ShowerAuth, state: DeviceQueryState, payload: ByteArray, rawFrameText: String? = null): ShowerBleUpload {
         // SDK consumption bodies are at least 42 bytes; device errors are not billing data.
         if (payload.size < 42 || payload[0].toInt() and 0xFF != 0x80)
             throw IOException("设备返回的消费数据无效，请靠近设备后重试")
-        val xfData = com.fengkao.timetable.data.shower.ble.BleFrame.toHex(payload).lowercase()
+        // 新版 /order/bluetooth/app/upload/data 要求 xfData 为带 `#` 前缀的完整线上帧文本（不含换行）；
+        // 旧接口仍是纯载荷 hex。两种格式上传值与签名都统一小写。
+        val xfData = if (auth.newBleApi) {
+            (rawFrameText?.takeIf { it.startsWith("#") }
+                ?: com.fengkao.timetable.data.shower.ble.BleFrame.frameTextForPayload(
+                    com.fengkao.timetable.data.shower.ble.BleController.CMD_COLLECT, payload)).lowercase()
+        } else {
+            com.fengkao.timetable.data.shower.ble.BleFrame.toHex(payload).lowercase()
+        }
         val signature = BleSignBuilder.signUpload(auth.loginCode, auth.phone, xfData) ?: throw IOException("结算签名失败")
-        val data = call("/order/upload/bluetooth/data", mapOf(
+        val path = if (auth.newBleApi) "/order/bluetooth/app/upload/data" else "/order/upload/bluetooth/data"
+        val json = call(path, mapOf(
             "protocolType" to state.protocolType, "randomNumber" to state.randomNumber.lowercase(),
-            "xfData" to xfData, "signature" to signature), true, auth, acceptedCodes = setOf(206, 209))
-            .optJSONObject("data") ?: throw IOException("服务未返回结算数据")
-        return ShowerBleUpload(data.optString("clData"))
+            "xfData" to xfData, "signature" to signature), true, auth, acceptedCodes = setOf(206, 209),
+            authFields = if (auth.newBleApi) auth.fields() else bleCompatAuth(auth.fields()))
+        val data = json.optJSONObject("data")
+        // 206/209 是服务端历史遗留的「已结算」语义，可能不带 data；此时由控制器回读设备状态确认清理。
+        if (data == null && json.optInt("errorCode") !in setOf(206, 209)) throw IOException("服务未返回结算数据")
+        return ShowerBleUpload(data?.optString("clData")?.takeUnless { it == "null" }.orEmpty())
     }
     /**
      * 月度账单。
@@ -189,9 +234,20 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
     fun bleFail(auth: ShowerAuth, consumeDate: String) {
         if (consumeDate.isBlank()) return
         val signature = BleSignBuilder.signFail(auth.loginCode, auth.phone, consumeDate) ?: return
-        call("/order/upload/bluetooth/fail", mapOf("consumeDate" to consumeDate, "signature" to signature), true, auth)
+        val path = if (auth.newBleApi) "/order/bluetooth/muti/upload/fail" else "/order/upload/bluetooth/fail"
+        call(path, mapOf("consumeDate" to consumeDate, "signature" to signature), true, auth,
+            authFields = if (auth.newBleApi) auth.fields() else bleCompatAuth(auth.fields()))
     }
     companion object {
+        /** 服务端有多种「登录失效」文案，统一识别为会话过期（对齐 youwu 2.0.2）。 */
+        internal fun isSessionExpiredMessage(message: String): Boolean {
+            if (message.contains("token", ignoreCase = true)) return true
+            if (message.contains("未登录") || message.contains("请登录") || message.contains("重新登录") ||
+                message.contains("登录失效") || message.contains("登录已失效") || message.contains("登录过期") ||
+                message.contains("登录已过期") || message.contains("会话过期") || message.contains("身份认证") ||
+                message.contains("认证") || message.contains("过期")) return true
+            return message.contains("登录")
+        }
         private fun money(value: String?): String? = runCatching {
             value?.takeIf { it.isNotBlank() && it != "null" }?.let { BigDecimal(it).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() }
         }.getOrNull()

@@ -21,11 +21,6 @@
     <!-- 应用内更新：拦住系统安装器。Android 8.0 起还要用户在设置里单独允许本应用安装。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Android 11+ 包可见性：用于「去学习通」时判断官方 App 是否安装 -->
-    <queries>
-        <package android:name="com.chaoxing.mobile" />
-    </queries>
-
     <application
         android:name=".TimetableApp"
         android:allowBackup="false"

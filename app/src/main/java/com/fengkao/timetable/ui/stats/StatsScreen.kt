@@ -178,7 +178,7 @@ private val typeDeep: (String) -> Color = { t -> deepOf(typeColor(t)) }
 
 // ============================================================ 入口
 
-/** 统计区：嵌入「发现」页（课程异动置顶之下），滚动与底栏留白由宿主页负责 */
+/** 统计区：嵌入「发现/分析」页，滚动与底栏留白由宿主页负责 */
 @Composable
 fun StatsContent(viewModel: MainViewModel) {
     val state = viewModel.collectMainPageState()

@@ -96,27 +96,43 @@ class BleController(private val context: Context) {
         const val CMD_RATE = 0x21
         const val CMD_CLOSE = 0x22
         const val CMD_COLLECT = 0x85
+        const val CMD_COLLECT_ALT = 0xFB
         const val CMD_WRITE_BACK = 0x86
+        const val CMD_WRITE_BACK_ALT = 0xFA
 
         /** 应答里表示「成功」的字节 */
         private const val ACK_OK = 0x80
 
+        /** 0x22 关阀应答里表示「阀门本来就已关闭」的字节（真机实测返回 81 01） */
+        private const val ACK_ALREADY_CLOSED = 0x81
+
         const val DEFAULT_TIMEOUT_MS = 8_000L
+
+        /**
+         * 判断 `0x22` 关阀应答是否成功（来自 linyu v3.2.1 的兼容修复）。
+         * `0x80` 是常规成功；部分水表在阀门本来已关闭时返回 `0x81`，旧逻辑会误报关水失败。
+         */
+        internal fun valveCloseAccepted(payload: ByteArray): Boolean {
+            if (payload.isEmpty()) return false
+            val code = payload[0].toInt() and 0xFF
+            return code == ACK_OK || code == ACK_ALREADY_CLOSED
+        }
     }
 
     private val adapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
-    private var gatt: BluetoothGatt? = null
+    @Volatile private var gatt: BluetoothGatt? = null
     private var writeChar: BluetoothGattCharacteristic? = null
 
-    /** 收到的帧（cmd to payload）。用 Channel 而非回调，上层可以直接 await */
-    private val incoming = Channel<Pair<Int, ByteArray>>(Channel.UNLIMITED)
+    private data class IncomingFrame(val cmd: Int, val payload: ByteArray, val rawWire: ByteArray)
+
+    /** 收到的帧（cmd + payload + 原始线上帧）。用 Channel 而非回调，上层可以直接 await */
+    private val incoming = Channel<IncomingFrame>(Channel.UNLIMITED)
 
     /** 累积收到的字节，按 `0x0A` 切帧——一帧可能分多次通知到达 */
     private val rxBuf = java.io.ByteArrayOutputStream()
 
-    private var connectSignal: CompletableDeferred<Boolean>? = null
     private var notifySignal: CompletableDeferred<Boolean>? = null
     private var writeSignal: CompletableDeferred<Boolean>? = null
 
@@ -125,7 +141,6 @@ class BleController(private val context: Context) {
     /** 本次连接是否遇到「连上了但没水控服务」——用于区分设备类型猜错的场景 */
     @Volatile private var sawNoService = false
 
-    val isReady: Boolean get() = ready
     val isBluetoothOn: Boolean get() = adapter?.isEnabled == true
 
     // ════════════════════════════════════════════
@@ -167,14 +182,11 @@ class BleController(private val context: Context) {
         if (!a.isEnabled) return BleConnectResult.Failed("蓝牙未开启")
 
         val normalized = normalizeMac(mac)
-            ?: return BleConnectResult.Failed("设备地址无效").also {
-                BleLog.e("BLE 连接失败：MAC 格式不对（$mac）", null)
-            }
+            ?: return BleConnectResult.Failed("设备地址无效")
 
         val device = try {
             a.getRemoteDevice(normalized)
-        } catch (t: Throwable) {
-            BleLog.e("BLE 连接失败：$normalized", t)
+        } catch (_: Throwable) {
             return BleConnectResult.Failed("设备地址无效")
         }
 
@@ -194,14 +206,12 @@ class BleController(private val context: Context) {
                 else BleConnectResult.Failed("连接中断")
             }
         } catch (_: TimeoutCancellationException) {
-            BleLog.w("BLE 连接超时（${timeoutMs}ms）：$mac")
             // 超时前如果已经发现「没有水控服务」，也算 NoService
             if (sawNoService) BleConnectResult.NoService
             else BleConnectResult.Failed("连接超时，请靠近设备后重试")
         } catch (t: CancellationException) {
             throw t
-        } catch (t: Throwable) {
-            BleLog.e("BLE 连接异常", t)
+        } catch (_: Throwable) {
             BleConnectResult.Failed("蓝牙连接异常")
         } finally {
             notifySignal = null
@@ -226,6 +236,39 @@ class BleController(private val context: Context) {
     // ════════════════════════════════════════════
 
     /**
+     * 发送已编码好的线上帧，并等待匹配命令字的应答帧。
+     *
+     * @return 应答帧（含 payload 与原始线上帧）；超时或写入失败返回 null
+     */
+    private suspend fun sendWireAndAwait(
+        wire: ByteArray,
+        replyCmds: Set<Int>,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+    ): IncomingFrame? {
+        if (!ready) return null
+
+        // ⚠️ **先清残留、再发命令**——顺序不能反。
+        // 设备会**主动推帧**（上一笔未结算交易的 0x22+0x85，即官方「蓝牙重连自动结算」
+        // 的设备侧机制）。如果先 write 再 drain，写命令与等应答之间的窗口里到达的
+        // 主动推帧会被误当成**本次命令的应答**：2026-09-29 实测，上一笔的消费数据
+        // 被用这一笔的会话上传，服务端对不上账，报 170「签名错误」。
+        drainIncoming()
+
+        if (!write(wire)) return null
+        return try {
+            withTimeout(timeoutMs) {
+                while (true) {
+                    val frame = incoming.receive()
+                    if (frame.cmd in replyCmds) return@withTimeout frame
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            }
+        } catch (_: TimeoutCancellationException) {
+            null
+        }
+    }
+
+    /**
      * 发一条命令并**等对应 cmd 的应答帧**。
      *
      * @return 应答 payload；超时或写入失败返回 null
@@ -235,39 +278,13 @@ class BleController(private val context: Context) {
         data: ByteArray = ByteArray(0),
         replyCmd: Int = cmd,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
-    ): ByteArray? {
-        if (!ready) { BleLog.w("BLE 未就绪，丢弃命令 0x${cmd.toString(16)}"); return null }
-
-        // ⚠️ **先清残留、再发命令**——顺序不能反。
-        // 设备会**主动推帧**（上一笔未结算交易的 0x22+0x85，即官方「蓝牙重连自动结算」
-        // 的设备侧机制）。如果先 write 再 drain，写命令与等应答之间的窗口里到达的
-        // 主动推帧会被误当成**本次命令的应答**：2026-09-29 实测，上一笔的消费数据
-        // 被用这一笔的会话上传，服务端对不上账，报 170「签名错误」。
-        drainIncoming()
-
-        if (!write(BleFrame.cmdToWire(cmd, data))) return null
-        return try {
-            withTimeout(timeoutMs) {
-                while (true) {
-                    val (got, payload) = incoming.receive()
-                    if (got == replyCmd) return@withTimeout payload
-                    BleLog.i("BLE 丢弃非期望帧 cmd=0x${got.toString(16)}")
-                }
-                @Suppress("UNREACHABLE_CODE") null
-            }
-        } catch (_: TimeoutCancellationException) {
-            BleLog.w("BLE 等应答超时 cmd=0x${cmd.toString(16)}（${timeoutMs}ms）")
-            null
-        }
-    }
+    ): ByteArray? = sendWireAndAwait(BleFrame.cmdToWire(cmd, data), setOf(replyCmd), timeoutMs)?.payload
 
     /** 查询设备状态（`0x23`）。返回 null 表示无有效应答或不支持该载荷格式。 */
     suspend fun query(timeoutMs: Long = DEFAULT_TIMEOUT_MS): DeviceQueryState? {
         val p = sendAndAwait(CMD_QUERY, data = DeviceQueryParser.requestData(), timeoutMs = timeoutMs)
             ?: return null
-        return DeviceQueryParser.parse(p).also { state ->
-            if (state == null) BleLog.w("无法解析状态应答：${p.size}B")
-        }
+        return DeviceQueryParser.parse(p)
     }
 
     /**
@@ -276,40 +293,60 @@ class BleController(private val context: Context) {
      * ⚠️ 这是**真正开阀**的一步。`downData` 必须来自服务端的 `rateOrder` 应答，
      * 不能自己造——写错可能多扣钱或损坏设备。
      *
+     * 新版 `/order/bluetooth/app/downRate/rateOrder` 直接返回完整线上帧（`#...\\n`），
+     * 此时直接写入 BLE（与官方 `CmdBleUtils.downFateToDev` 一致）；旧版纯载荷则自动封装。
+     *
      * @param downData 费率包原始字节（由服务端返回的 hex 串解码而来）
      */
     suspend fun writeRate(downData: ByteArray, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
-        val p = sendAndAwait(CMD_RATE, downData, timeoutMs = timeoutMs) ?: return false
+        val p = if (BleFrame.isWireFrame(downData)) {
+            val replyCmd = BleFrame.parseWire(downData)?.let(BleFrame::cmdOf) ?: CMD_RATE
+            sendWireAndAwait(downData, setOf(replyCmd, CMD_RATE), timeoutMs)?.payload
+        } else {
+            sendAndAwait(CMD_RATE, downData, timeoutMs = timeoutMs)
+        } ?: return false
         return p.isNotEmpty() && (p[0].toInt() and 0xFF) == ACK_OK
     }
 
     /** 关阀（`0x22`），SDK使用一个零字节表示无参数。 */
     suspend fun closeValve(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
         val p = sendAndAwait(CMD_CLOSE, data = byteArrayOf(0), timeoutMs = timeoutMs) ?: return false
-        return p.isNotEmpty() && (p[0].toInt() and 0xFF) == ACK_OK
+        return valveCloseAccepted(p)
     }
 
     /**
      * 采集消费数据（`0x85`）。
      *
-     * @return payload 即上传用的 `xfData`（hex 前需要自己转）
+     * 同时保留载荷与原始线上帧文本（`#...`，不含 `\\n`），供新版结算接口上传 `xfData`。
      */
-    suspend fun collect(timeoutMs: Long = DEFAULT_TIMEOUT_MS): ByteArray? =
-        sendAndAwait(CMD_COLLECT, data = byteArrayOf(0), timeoutMs = timeoutMs)
+    suspend fun collect(timeoutMs: Long = DEFAULT_TIMEOUT_MS): BleCollectedData? {
+        val frame = sendWireAndAwait(
+            BleFrame.cmdToWire(CMD_COLLECT, byteArrayOf(0)),
+            setOf(CMD_COLLECT, CMD_COLLECT_ALT),
+            timeoutMs = timeoutMs
+        ) ?: return null
+        return BleCollectedData(frame.payload, BleFrame.wireFrameText(frame.rawWire))
+    }
 
-    /** 把结算结果写回设备存储（`0x86`） */
+    /**
+     * 把结算结果写回设备存储（`0x86` / `0xFA`）。
+     *
+     * 新版 `/order/bluetooth/app/upload/data` 返回的 `clData` 解码后已是完整线上帧，
+     * 直接写入（与官方 `CmdBleUtils.fanhuicunchu` 一致）；旧版纯载荷则走 `0x86` 封装。
+     */
     suspend fun writeBack(data: ByteArray, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
-        val p = sendAndAwait(CMD_WRITE_BACK, data, timeoutMs = timeoutMs) ?: return false
+        val p = if (BleFrame.isWireFrame(data)) {
+            val replyCmd = BleFrame.parseWire(data)?.let(BleFrame::cmdOf) ?: CMD_WRITE_BACK
+            sendWireAndAwait(data, setOf(replyCmd, CMD_WRITE_BACK, CMD_WRITE_BACK_ALT), timeoutMs)?.payload
+        } else {
+            sendAndAwait(CMD_WRITE_BACK, data, timeoutMs = timeoutMs)
+        } ?: return false
         return p.isNotEmpty() && (p[0].toInt() and 0xFF) == ACK_OK
     }
 
     /** 丢掉还没被取走的帧 */
     private fun drainIncoming() {
-        while (true) {
-            val r = incoming.tryReceive()
-            if (r.isFailure) break
-            BleLog.i("BLE 丢弃残留帧 cmd=0x${r.getOrNull()?.first?.toString(16)}")
-        }
+        while (incoming.tryReceive().isSuccess) Unit
     }
     // ════════════════════════════════════════════
     //  写入（分片）
@@ -323,7 +360,7 @@ class BleController(private val context: Context) {
      * 设备侧会丢片。
      */
     private suspend fun write(wire: ByteArray): Boolean {
-        val c = writeChar ?: run { BleLog.w("BLE 写入失败：特征未就绪"); return false }
+        val c = writeChar ?: return false
         val g = gatt ?: return false
 
         var offset = 0
@@ -335,20 +372,17 @@ class BleController(private val context: Context) {
 
             val accepted = try {
                 writeChunk(g, c, chunk)
-            } catch (t: Throwable) {
-                BleLog.e("BLE 写入异常", t)
+            } catch (_: Throwable) {
                 writeSignal = null
                 return false
             }
             if (!accepted) {
-                BleLog.w("BLE 分片未被接受（offset=$offset）")
                 writeSignal = null
                 return false
             }
             val ok = try {
                 withTimeout(3_000L) { signal.await() }
             } catch (_: TimeoutCancellationException) {
-                BleLog.w("BLE 分片写入超时（offset=$offset）")
                 writeSignal = null
                 return false
             }
@@ -388,22 +422,22 @@ class BleController(private val context: Context) {
     private val callback = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    BleLog.i("BLE 已连接，开始发现服务")
                     runCatching { g.discoverServices() }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    BleLog.w("BLE 已断开（status=$status）")
                     ready = false
                     notifySignal?.takeIf { !it.isCompleted }?.complete(false)
+                    writeSignal?.takeIf { !it.isCompleted }?.complete(false)
                 }
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                BleLog.w("BLE 服务发现失败 status=$status")
                 notifySignal?.takeIf { !it.isCompleted }?.complete(false)
                 return
             }
@@ -411,9 +445,6 @@ class BleController(private val context: Context) {
             val notify = svc?.getCharacteristic(NOTIFY_UUID)
             val write = svc?.getCharacteristic(WRITE_UUID)
             if (svc == null || notify == null || write == null) {
-                // ⚠️ 这个分支很重要：设备连上了但没有水控服务 → **它根本不是水控表**。
-                // 上层会据此撤销「这台需要蓝牙」的标记，免得以后每次都白试。
-                BleLog.w("BLE 未找到 FF00/FF01/FF02 特征——这台设备没有水控协议，不是蓝牙表")
                 sawNoService = true
                 notifySignal?.takeIf { !it.isCompleted }?.complete(false)
                 return
@@ -423,7 +454,6 @@ class BleController(private val context: Context) {
 
             val cccd = notify.getDescriptor(CCCD_UUID)
             if (cccd == null) {
-                BleLog.w("BLE 未找到 CCCD 描述符")
                 notifySignal?.takeIf { !it.isCompleted }?.complete(false)
                 return
             }
@@ -437,7 +467,6 @@ class BleController(private val context: Context) {
                     g.writeDescriptor(cccd)
                 }
             }.onFailure {
-                BleLog.e("BLE 开启通知失败", it)
                 notifySignal?.takeIf { !it.isCompleted }?.complete(false)
             }
         }
@@ -447,9 +476,9 @@ class BleController(private val context: Context) {
             descriptor: BluetoothGattDescriptor,
             status: Int
         ) {
+            if (g !== gatt) return
             val ok = status == BluetoothGatt.GATT_SUCCESS
             ready = ok
-            BleLog.i("BLE 通知开启${if (ok) "成功，可以发命令" else "失败 status=$status"}")
             notifySignal?.takeIf { !it.isCompleted }?.complete(ok)
         }
 
@@ -458,6 +487,7 @@ class BleController(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
+            if (g !== gatt) return
             writeSignal?.takeIf { !it.isCompleted }?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
@@ -466,6 +496,7 @@ class BleController(private val context: Context) {
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (g !== gatt) return
             val bytes = characteristic.value ?: return
             appendAndDispatch(bytes)
         }
@@ -475,11 +506,12 @@ class BleController(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (g !== gatt) return
             appendAndDispatch(value)
         }
     }
 
-    /** 累积字节并按 `0x0A` 切出完整帧 */
+    /** 累积字节并按 `0x0A` 切出完整帧（限制残余缓存上限 4KB，防止异常噪声导致无限增长） */
     private fun appendAndDispatch(bytes: ByteArray) {
         val frames = mutableListOf<ByteArray>()
         synchronized(rxBuf) {
@@ -493,18 +525,14 @@ class BleController(private val context: Context) {
                 }
             }
             rxBuf.reset()
-            if (start < all.size) rxBuf.write(all, start, all.size - start)
+            val remain = all.size - start
+            if (remain in 1..4096) rxBuf.write(all, start, remain)
         }
         for (f in frames) {
-            val frame = BleFrame.parseWire(f)
-            if (frame == null) {
-                BleLog.w("BLE 收到非法帧：${BleFrame.toHex(f)}")
-                continue
-            }
+            val frame = BleFrame.parseWire(f) ?: continue
             val cmd = BleFrame.cmdOf(frame)
             val payload = BleFrame.payloadOf(frame) ?: ByteArray(0)
-            BleLog.i("BLE 收帧 cmd=0x${cmd.toString(16)} payload=${BleFrame.toHex(payload)}")
-            incoming.trySend(cmd to payload)
+            incoming.trySend(IncomingFrame(cmd, payload, f))
         }
     }
 }

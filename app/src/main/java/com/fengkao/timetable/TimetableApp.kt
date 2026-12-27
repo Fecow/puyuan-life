@@ -12,13 +12,11 @@ import androidx.work.WorkerParameters
 import com.fengkao.timetable.data.ScheduleRepository
 import com.fengkao.timetable.data.local.Crypto
 import com.fengkao.timetable.data.local.ScheduleCache
-import com.fengkao.timetable.data.local.CourseChangeStore
 import com.fengkao.timetable.data.local.CourseNoteStore
 import com.fengkao.timetable.data.local.SettingsStore
 import com.fengkao.timetable.data.grades.GradeRepository
 import com.fengkao.timetable.data.grades.GradeStore
 import com.fengkao.timetable.data.grades.AcademicSessionStore
-import com.fengkao.timetable.data.xuexitong.XuexitongRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -30,7 +28,6 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val settings = SettingsStore(appContext)
     val cache = ScheduleCache(appContext)
-    val changes = CourseChangeStore(appContext)
     val notes = CourseNoteStore(appContext)
     val grades = GradeStore(appContext)
     val httpClient = OkHttpClient.Builder()
@@ -41,8 +38,7 @@ class AppContainer(context: Context) {
         .build()
     val academicSession = AcademicSessionStore(appContext, settings)
     val gradeRepository = GradeRepository(appContext, httpClient, academicSession)
-    val repository = ScheduleRepository(appContext, settings, cache, changes)
-    val xuexitong = XuexitongRepository(appContext)
+    val repository = ScheduleRepository(appContext, settings, cache)
     // 展示本进程内最近的后台同步结果，不改变原任务或持久化结构。
     val backgroundSyncError = MutableStateFlow<String?>(null)
 }
@@ -58,9 +54,20 @@ class TimetableApp : Application() {
         // 友盟只做预初始化：这一步不采集、不上报，符合「同意隐私政策前不得初始化」。
         // 真正的 init 在用户点「同意」之后（见 AppRoot 的 PrivacyGate）。
         com.fengkao.timetable.data.analytics.Analytics.preInit(this)
-        // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
-        // 读的是几十条的小 JSON，仍放后台线程，避免拖慢冷启动首帧
-        Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
+        // 仅当存在本地笔记文件时才恢复提醒闹钟，避免没有笔记时冷启动白读 JSON 与调用 AlarmManager（youwu 2.0 优化）
+        if (java.io.File(filesDir, "course_notes.json").exists()) {
+            Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
+        }
+        // 清掉旧版本安装过的学习通通知轮询、本地凭据与通知渠道，避免升级后残留后台任务或通知。
+        runCatching { WorkManager.getInstance(this).cancelUniqueWork("xuexitong_notice_poll") }
+        runCatching { deleteSharedPreferences("xuexitong_account") }
+        runCatching { java.io.File(filesDir, "course_changes.json").delete() }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            runCatching {
+                (getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)
+                    ?.deleteNotificationChannel("xuexitong_notices")
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
