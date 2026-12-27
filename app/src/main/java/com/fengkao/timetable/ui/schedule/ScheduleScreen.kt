@@ -20,14 +20,18 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -88,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.data.TermCalculator
@@ -95,6 +100,8 @@ import com.fengkao.timetable.data.model.CourseBlock
 import com.fengkao.timetable.data.model.CourseNote
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.ui.MainViewModel
+import com.fengkao.timetable.ui.BottomBarBottomMargin
+import com.fengkao.timetable.ui.BottomBarHeight
 import com.fengkao.timetable.ui.LocalArrangeMode
 import com.fengkao.timetable.ui.collectMainPageState
 import com.fengkao.timetable.ui.discover.DiscoverScreen
@@ -277,7 +284,16 @@ fun ScheduleScreen(viewModel: MainViewModel) {
         }
 
         // ---- 课表卡片：铺满左右与底部，仅顶部大圆角；左右拖拽切换周次 ----
-        Box(Modifier.weight(1f)) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+            // 一屏看全 13 节：行高随课表卡片可用高度自适应，大屏封顶 64dp，小屏最低 32dp（再小才滚动）。
+            // 底部让位高度必须和玻璃底栏的真实占位完全一致：底栏本体 64dp + 底边距 10dp + 系统导航栏 inset。
+            // 之前固定留 116dp 比实际底栏多出约 26dp，导致第 13 节下方残留一条白边。
+            val totalPeriods = remember(periodTimes, courses) { schedulePeriodCount(periodTimes, courses) }
+            val bottomDockHeight = BottomBarHeight + BottomBarBottomMargin +
+                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val bottomClearance = if (arrange == null) bottomDockHeight else 0.dp
+            val fittedRowHeight = ((maxHeight - bottomClearance - ScheduleHeaderHeight) / totalPeriods.toFloat())
+                .coerceIn(32.dp, ScheduleDefaultRowHeight)
             Column(
                 Modifier
                     .fillMaxSize()
@@ -292,6 +308,8 @@ fun ScheduleScreen(viewModel: MainViewModel) {
             ) {
                 WeekAnimatedGrid(
                     week = state.week,
+                    rowHeight = fittedRowHeight,
+                    bottomSpacer = bottomClearance,
                     hiddenCourses = settings.hiddenCourses,
                     periodTimes = periodTimes,
                     showWeekend = settings.showWeekend,
@@ -545,6 +563,8 @@ fun ScheduleScreen(viewModel: MainViewModel) {
 @Composable
 private fun WeekAnimatedGrid(
     week: Int,
+    rowHeight: Dp,
+    bottomSpacer: Dp,
     hiddenCourses: Set<String>,
     periodTimes: List<PeriodTime>,
     showWeekend: Boolean,
@@ -579,7 +599,7 @@ private fun WeekAnimatedGrid(
         val density = androidx.compose.ui.platform.LocalDensity.current
         LaunchedEffect(draftTop) {
             if (draftTop == null) return@LaunchedEffect
-            val rowPx = with(density) { ScheduleRowHeight.toPx() }
+            val rowPx = with(density) { rowHeight.toPx() }
             // 往上留一行做上下文，别把草稿卡顶到表头下面
             val target = ((draftTop - 2) * rowPx).toInt().coerceAtLeast(0)
             listScroll.animateScrollTo(target)
@@ -594,12 +614,14 @@ private fun WeekAnimatedGrid(
                 weekStart = ws,
                 today = dow,
                 periodTimes = periodTimes,
+                rowHeight = rowHeight,
                 paletteMap = paletteMap,
                 showWeekend = showWeekend,
                 draft = draft,
                 onCourseClick = onCourseClick,
             )
-            Spacer(Modifier.height(116.dp))
+            // 内容总高 = 表头 + 13 行 + 与底栏等高的留白 = 视口高度，正好铺满且不产生可滚动余量。
+            Spacer(Modifier.height(bottomSpacer))
         }
     }
 }

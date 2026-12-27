@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fengkao.timetable.data.model.CourseBlock
@@ -58,12 +59,16 @@ private val MONTH_EN = listOf(
 
 private val RowHeight = 64.dp
 
-/** 供排课面板把课表滚到当前草稿时段用（网格行高 + 表头高度） */
-internal val ScheduleRowHeight = RowHeight
+/** 桌面/大屏允许的最大行高；实际行高由课表卡片可用高度动态计算，目标是一屏放下全部 13 节。 */
+internal val ScheduleDefaultRowHeight = RowHeight
 private val LeftColumnWidth = 58.dp
 /** 横轴（表头）行高：配合表头文字的显式 lineHeight 收紧，由原 60dp 降到 46dp */
 private val HeaderHeight = 46.dp
 internal val ScheduleHeaderHeight = HeaderHeight
+
+/** 当前作息与课程需要的行数（默认 13 节；最多 16 节）。 */
+internal fun schedulePeriodCount(periodTimes: List<PeriodTime>, courses: List<CourseBlock>): Int =
+    maxOf(periodTimes.size, courses.maxOfOrNull { it.endPeriod } ?: 0).coerceIn(8, 16)
 
 /** 今日强调（示例图的暖红） */
 private val TodayAccent: Color
@@ -88,6 +93,7 @@ fun ScheduleGrid(
     weekStart: LocalDate,
     today: LocalDate?,
     periodTimes: List<PeriodTime>,
+    rowHeight: Dp = RowHeight,
     paletteMap: Map<String, CoursePalette> = emptyMap(),
     showWeekend: Boolean = true,
     draft: GridDraft? = null,
@@ -100,8 +106,9 @@ fun ScheduleGrid(
     // 行数由作息表决定：作息定义了几节就画几节，不随「本周最晚的那节课」缩水。
     // 之前取 maxOf(8, 本周最大 endPeriod)，晚课只排到第 11 节时网格就只剩 11 行，
     // 第 12、13 节（普洱学院晚课）整块消失，既看不到也拖不进去。
-    val maxPeriod = maxOf(periodTimes.size, weekCourses.maxOfOrNull { it.endPeriod } ?: 0)
-        .coerceIn(8, 16)
+    val maxPeriod = schedulePeriodCount(periodTimes, weekCourses)
+    val compact = rowHeight < 56.dp
+    val cardInset = if (compact) 2.dp else 3.dp
     val coursesByDay = remember(weekCourses, showWeekend) {
         shownDays.associateWith { day -> weekCourses.filter { it.dayOfWeek == day } }
     }
@@ -197,7 +204,7 @@ fun ScheduleGrid(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(RowHeight * maxPeriod)
+                .height(rowHeight * maxPeriod)
         ) {
             Row(Modifier.fillMaxSize()) {
                 Column(
@@ -208,29 +215,30 @@ fun ScheduleGrid(
                     for (p in 1..maxPeriod) {
                         val pt = periodTimes.getOrNull(p - 1)
                         Box(
-                            Modifier.fillMaxWidth().height(RowHeight),
+                            Modifier.fillMaxWidth().height(rowHeight),
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 // 节次号：主信息
                                 Text(
                                     "$p",
-                                    fontSize = 15.sp,
+                                    fontSize = if (compact) 12.sp else 15.sp,
+                                    lineHeight = if (compact) 13.sp else 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = InkDark,
                                 )
-                                Spacer(Modifier.height(1.dp))
+                                if (!compact) Spacer(Modifier.height(1.dp))
                                 // 上课 / 下课时间紧凑排列
                                 Text(
                                     pt?.startText() ?: " ",
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.sp,
+                                    fontSize = if (compact) 7.5.sp else 9.sp,
+                                    lineHeight = if (compact) 8.5.sp else 10.sp,
                                     color = InkMid,
                                 )
                                 Text(
                                     pt?.endText() ?: " ",
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.sp,
+                                    fontSize = if (compact) 7.5.sp else 9.sp,
+                                    lineHeight = if (compact) 8.5.sp else 10.sp,
                                     color = InkGray,
                                 )
                             }
@@ -245,11 +253,11 @@ fun ScheduleGrid(
                         .background(GridBg)
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
-                        val rowHeight = RowHeight.toPx()
+                        val rowPx = rowHeight.toPx()
                         val dayWidth = size.width / shownDays.count()
                         val stroke = 1.dp.toPx()
                         for (period in 0 until maxPeriod) {
-                            val y = period * rowHeight
+                            val y = period * rowPx
                             drawLine(GridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
                         }
                         for (column in 0 until shownDays.count()) {
@@ -263,12 +271,14 @@ fun ScheduleGrid(
                                 // 课程卡：位置与高度严格由节次决定
                                 coursesByDay[day].orEmpty().forEach { course ->
                                     key(course.stableKey) {
-                                        val top = ((course.startPeriod - 1) * RowHeight.value).dp + 3.dp
-                                        val cardHeight =
-                                            ((course.endPeriod - course.startPeriod + 1) * RowHeight.value).dp - 6.dp
+                                        val span = (course.endPeriod - course.startPeriod + 1).coerceAtLeast(1)
+                                        val top = rowHeight * (course.startPeriod - 1) + cardInset
+                                        val cardHeight = rowHeight * span - cardInset * 2
                                         CourseCard(
                                             course = course,
                                             narrow = narrow,
+                                            compact = compact,
+                                            span = span,
                                             paletteMap = paletteMap,
                                             modifier = Modifier
                                                 .offset(y = top)
@@ -282,9 +292,9 @@ fun ScheduleGrid(
                                 draft?.slots?.forEachIndexed { index, slot ->
                                     if (slot.day != day) return@forEachIndexed
                                     key(index) {
-                                        val top = ((slot.start - 1) * RowHeight.value).dp + 3.dp
-                                        val cardHeight =
-                                            ((slot.end - slot.start + 1) * RowHeight.value).dp - 6.dp
+                                        val span = (slot.end - slot.start + 1).coerceAtLeast(1)
+                                        val top = rowHeight * (slot.start - 1) + cardInset
+                                        val cardHeight = rowHeight * span - cardInset * 2
                                         GhostCard(
                                             title = draft.label.ifBlank { "新建课程" },
                                             place = draft.place,
@@ -294,6 +304,8 @@ fun ScheduleGrid(
                                             conflict = index in draft.conflictIndexes,
                                             active = index == draft.activeIndex,
                                             narrow = narrow,
+                                            compact = compact,
+                                            span = span,
                                             modifier = Modifier
                                                 .offset(y = top)
                                                 .height(cardHeight)
@@ -311,7 +323,7 @@ fun ScheduleGrid(
             if (draft != null) {
                 val density = LocalDensity.current
                 val leftPx = with(density) { LeftColumnWidth.toPx() }
-                val rowPx = with(density) { RowHeight.toPx() }
+                val rowPx = with(density) { rowHeight.toPx() }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -386,6 +398,8 @@ private fun GhostCard(
     conflict: Boolean,
     active: Boolean,
     narrow: Boolean,
+    compact: Boolean,
+    span: Int,
     modifier: Modifier = Modifier,
 ) {
     val base = if (conflict) Color(0xFFFFE4E6) else BrandGreen
@@ -401,23 +415,23 @@ private fun GhostCard(
                 color = ink.copy(alpha = if (active) 0.95f else 0.45f),
                 shape = RoundedCornerShape(5.dp),
             )
-            .padding(horizontal = 2.dp, vertical = 3.dp),
+            .padding(horizontal = 2.dp, vertical = if (compact) 2.dp else 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             if (conflict) "⚠ 撞课" else title,
-            fontSize = if (narrow) 9.sp else 10.5.sp,
-            lineHeight = if (narrow) 11.sp else 12.5.sp,
+            fontSize = if (compact) 9.sp else if (narrow) 9.sp else 10.5.sp,
+            lineHeight = if (compact) 10.5.sp else if (narrow) 11.sp else 12.5.sp,
             fontWeight = FontWeight.Bold,
             color = ink,
-            maxLines = 2,
+            maxLines = if (compact && span <= 1) 1 else 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
         Text(
             "周${DAY_CHARS[(day - 1).coerceIn(0, 6)]} $start-${end}节",
-            fontSize = 8.sp,
-            lineHeight = 10.sp,
+            fontSize = if (compact) 7.5.sp else 8.sp,
+            lineHeight = if (compact) 9.sp else 10.sp,
             fontWeight = FontWeight.SemiBold,
             color = ink.copy(alpha = 0.85f),
             maxLines = 1,
@@ -426,8 +440,8 @@ private fun GhostCard(
         if (place.isNotBlank()) {
             Text(
                 place,
-                fontSize = 8.sp,
-                lineHeight = 10.sp,
+                fontSize = if (compact) 7.5.sp else 8.sp,
+                lineHeight = if (compact) 8.5.sp else 10.sp,
                 color = ink.copy(alpha = 0.8f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -447,6 +461,8 @@ private fun GhostCard(
 private fun CourseCard(
     course: CourseBlock,
     narrow: Boolean,
+    compact: Boolean,
+    span: Int,
     paletteMap: Map<String, CoursePalette>,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -463,48 +479,65 @@ private fun CourseCard(
         // 课程名（一级，顶部居中）
         Text(
             course.name,
-            fontSize = if (narrow) 10.sp else 12.sp,
-            lineHeight = if (narrow) 12.sp else 14.sp,
+            fontSize = if (compact) 10.sp else if (narrow) 10.sp else 12.sp,
+            lineHeight = if (compact) 11.5.sp else if (narrow) 12.sp else 14.sp,
             fontWeight = FontWeight.Bold,
             color = pal.title,
-            maxLines = if (narrow) 3 else 2,
+            maxLines = if (compact) { if (span <= 1) 1 else 2 } else if (narrow) 3 else 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = if (compact) 2.dp else 4.dp),
         )
         Spacer(Modifier.weight(1f).heightIn(min = 2.dp))
-        // 底部浅色遮罩：教师 + 教室（居中）
+        // 底部浅色遮罩：教师 + 教室（居中）。紧凑模式下单节课只占一行信息，避免小行高裁掉文字。
         if (course.teacher.isNotBlank() || course.place.isNotBlank()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.White.copy(alpha = 0.5f))
-                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (course.teacher.isNotBlank()) {
-                    Text(
-                        course.teacher,
-                        fontSize = 9.sp,
-                        lineHeight = 10.sp,
-                        color = pal.body,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                if (course.place.isNotBlank()) {
-                    Text(
-                        course.place,
-                        fontSize = if (narrow) 8.sp else 9.sp,
-                        lineHeight = if (narrow) 9.sp else 11.sp,
-                        color = pal.body.copy(alpha = 0.85f),
-                        maxLines = if (narrow) 3 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
+            if (compact && span <= 1) {
+                val info = listOf(course.teacher, course.place).filter { it.isNotBlank() }.joinToString(" · ")
+                Text(
+                    info,
+                    fontSize = 7.5.sp,
+                    lineHeight = 8.5.sp,
+                    color = pal.body.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.5f))
+                        .padding(horizontal = 2.dp, vertical = 1.dp),
+                )
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.5f))
+                        .padding(horizontal = 3.dp, vertical = if (compact) 1.dp else 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (course.teacher.isNotBlank()) {
+                        Text(
+                            course.teacher,
+                            fontSize = if (compact) 8.sp else 9.sp,
+                            lineHeight = if (compact) 9.sp else 10.sp,
+                            color = pal.body,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    if (course.place.isNotBlank()) {
+                        Text(
+                            course.place,
+                            fontSize = if (compact) 8.sp else if (narrow) 8.sp else 9.sp,
+                            lineHeight = if (compact) 9.sp else if (narrow) 9.sp else 11.sp,
+                            color = pal.body.copy(alpha = 0.85f),
+                            maxLines = if (compact) 1 else if (narrow) 3 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }

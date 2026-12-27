@@ -104,7 +104,9 @@ private val TabInk: Color
 object GlassBarState {
     var scrimBoost by mutableStateOf(0f)
 }
-private val BarHeight = 64.dp
+/** 悬浮液态玻璃底栏本体高度；课表页按「底栏高度 + 底边距 + 系统导航栏 inset」精确让位。 */
+internal val BottomBarHeight = 64.dp
+internal val BottomBarBottomMargin = 10.dp
 private val PillHeight = 56.dp
 private const val TabsCount = 4
 
@@ -218,7 +220,7 @@ fun MainScaffold(viewModel: MainViewModel) {
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
                     .navigationBarsPadding()
-                    .padding(bottom = 10.dp),
+                    .padding(bottom = BottomBarBottomMargin),
             )
         }
     }
@@ -324,7 +326,7 @@ private fun GlassBottomBar(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(BarHeight)
+            .height(BottomBarHeight)
                 .graphicsLayer {
                     val s = 1f + 0.015f * barPress.value
                     scaleX = s
@@ -380,7 +382,7 @@ private fun GlassBottomBar(
                                 )
                             },
                         )
-                        .height(BarHeight)
+            .height(BottomBarHeight)
                         .fillMaxWidth(),
                 ) {}
 
@@ -389,7 +391,7 @@ private fun GlassBottomBar(
                     Modifier
                         .graphicsLayer { translationX = panelOffset }
                         .zIndex(1f)
-                        .height(BarHeight)
+            .height(BottomBarHeight)
                         .fillMaxWidth()
                         .padding(4f.dp),
                     verticalAlignment = Alignment.CenterVertically,
