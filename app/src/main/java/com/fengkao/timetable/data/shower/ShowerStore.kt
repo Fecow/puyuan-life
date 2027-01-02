@@ -78,6 +78,16 @@ class ShowerStore(context: Context) {
         val array = JSONArray(prefs.getString("devices", "[]"))
         (0 until array.length()).map { ShowerDevice.from(array.getJSONObject(it)) }
     }.getOrDefault(emptyList())
+    /** 该设备最近一次真实连上的蓝牙地址（可能是扫描到的空口广播地址，而非台账 MAC）。 */
+    fun bleConnectMac(sn: String): String? = prefs.getString("ble_connect_mac_$sn", null)?.takeIf { it.isNotBlank() }
+    fun saveBleConnectMac(sn: String, mac: String) {
+        if (sn.isNotBlank() && mac.isNotBlank()) prefs.edit().putString("ble_connect_mac_$sn", mac).apply()
+    }
+    /** 该设备最近一次蓝牙扫描实测到的广播地址（用于连接候选优先匹配）。 */
+    fun bleScannedMac(sn: String): String? = prefs.getString("ble_scanned_mac_$sn", null)?.takeIf { it.isNotBlank() }
+    fun saveBleScannedMac(sn: String, mac: String) {
+        if (sn.isNotBlank() && mac.isNotBlank()) prefs.edit().putString("ble_scanned_mac_$sn", mac).apply()
+    }
     fun selected() = prefs.getString("selected", "").orEmpty()
     fun saveDevices(devices: List<ShowerDevice>, selected: String) {
         val array = JSONArray(); devices.forEach { array.put(it.json()) }

@@ -31,7 +31,9 @@ class ShowerScanner(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 try {
-                    val name = result.scanRecord?.deviceName ?: result.device.name ?: return
+                    // 与 linyu v3.2.4 一致：广播名 trim 后再判定，只按名称标记过滤，不拿广播服务 UUID 二次拦截。
+                    val name = result.scanRecord?.deviceName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: result.device.name?.trim() ?: return
                     if (isShowerBroadcast(name)) trySend(NearbyShower(name, result.device.address, result.rssi))
                 } catch (e: SecurityException) { close(e) }
             }
@@ -43,4 +45,4 @@ class ShowerScanner(private val context: Context) {
     }
 }
 
-internal fun isShowerBroadcast(name: String) = name.contains("KLCXKJ-Water", ignoreCase = true)
+internal fun isShowerBroadcast(name: String) = name.trim().contains("KLCXKJ-Water", ignoreCase = true)

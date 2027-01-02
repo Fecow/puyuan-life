@@ -185,7 +185,7 @@
 | 蓝牙 | Android BLE（GATT 连接、特征值读写、帧封装） |
 | 组件 | AppWidget + RemoteViews |
 | 构建 | AGP 8.13.2 / Gradle 8.14.3，minSdk 26、targetSdk 36 |
-| 测试 | JUnit + MockWebServer，181 个纯 JVM 单测 |
+| 测试 | JUnit + MockWebServer，193 个纯 JVM 单测 |
 
 没有用 Retrofit 是刻意的：教务系统的返回是「HTML 页面 + JSON 接口」混在一起，同一个路径 GET 拿页面、POST 拿数据，参数还带隐藏域散列。手写 OkHttp 请求链在这种场景下比注解式声明清楚得多。
 

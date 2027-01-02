@@ -39,7 +39,7 @@ data class BleCollectedData(val payload: ByteArray, val rawFrameText: String? = 
 
 internal interface ShowerBleTransport {
     val isBluetoothOn: Boolean
-    suspend fun connect(mac: String): BleConnectResult
+    suspend fun connect(mac: String, timeoutMs: Long = BleController.DEFAULT_TIMEOUT_MS): BleConnectResult
     fun disconnect()
     suspend fun query(timeoutMs: Long = BleController.DEFAULT_TIMEOUT_MS): DeviceQueryState?
     suspend fun writeRate(downData: ByteArray): Boolean
@@ -51,7 +51,7 @@ internal interface ShowerBleTransport {
 private class AndroidBleTransport(context: Context) : ShowerBleTransport {
     private val ble = BleController(context)
     override val isBluetoothOn: Boolean get() = ble.isBluetoothOn
-    override suspend fun connect(mac: String): BleConnectResult = ble.connect(mac)
+    override suspend fun connect(mac: String, timeoutMs: Long): BleConnectResult = ble.connect(mac, timeoutMs)
     override fun disconnect() = ble.disconnect()
     override suspend fun query(timeoutMs: Long): DeviceQueryState? = ble.query(timeoutMs)
     override suspend fun writeRate(downData: ByteArray): Boolean = ble.writeRate(downData)
@@ -60,10 +60,18 @@ private class AndroidBleTransport(context: Context) : ShowerBleTransport {
     override suspend fun writeBack(data: ByteArray): Boolean = ble.writeBack(data, timeoutMs = 10_000L)
 }
 
+internal sealed interface CandidateConnectResult {
+    data class Ready(val mac: String, val source: MacFormat.BleConnectSource) : CandidateConnectResult
+    data object NoService : CandidateConnectResult
+    data class Failed(val reason: String) : CandidateConnectResult
+}
+
 /**
  * 蓝牙水表开阀 / 关阀 / 结算编排。
  *
- * 在 linyu 协议实现基础上合并两处上游改进：
+ * 在 linyu 协议实现基础上合并多处上游改进：
+ * - linyu v3.2.4：多候选连接地址（已保存命中地址/扫描广播地址/台账地址/派生地址）+ `TRANSPORT_LE`，
+ *   修复部分 CSR 芯片水表地址被系统改写导致连接超时；候选之间按可重试标记决定是否换地址；
  * - linyu v3.2.1：`0x81` 关阀应答兼容、结算写回重试 + 0x23 回读空闲确认、已记账不再误报失败；
  * - youwu 2.0.2：设备 `state=3/6` 遗留账单结清后直接刷新出新的 randomNumber，**同一次点击继续开阀**；
  *   采集/下发/写回同时兼容旧纯载荷与新版完整线上帧（`#...`）格式，以及 0xFB/0xFA 备选命令字。
@@ -76,14 +84,26 @@ class ShowerBleController internal constructor(
     private val uploadBill: suspend (ShowerAuth, DeviceQueryState, BleCollectedData) -> ShowerBleUpload,
     private val reportFail: suspend (ShowerAuth, String) -> Unit,
     private val pauseMs: suspend (Long) -> Unit = { delay(it) },
+    private val savedMac: (String) -> String? = { null },
+    private val scannedMac: (String) -> String? = { null },
+    private val onConnectedMac: (String, String) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context, api: ShowerApi) : this(
+    constructor(
+        context: Context,
+        api: ShowerApi,
+        savedMac: (String) -> String? = { null },
+        scannedMac: (String) -> String? = { null },
+        onConnectedMac: (String, String) -> Unit = { _, _ -> },
+    ) : this(
         ble = AndroidBleTransport(context),
         fetchRate = { auth, device, state -> withContext(Dispatchers.IO) { api.bleRate(auth, device, state) } },
         uploadBill = { auth, state, collected ->
             withContext(Dispatchers.IO) { api.bleUpload(auth, state, collected.payload, collected.rawFrameText) }
         },
         reportFail = { auth, consumeDate -> withContext(Dispatchers.IO) { api.bleFail(auth, consumeDate) } },
+        savedMac = savedMac,
+        scannedMac = scannedMac,
+        onConnectedMac = onConnectedMac,
     )
 
     private sealed interface Settlement {
@@ -96,21 +116,93 @@ class ShowerBleController internal constructor(
     fun disconnect() = ble.disconnect()
     val isBluetoothOn get() = ble.isBluetoothOn
 
-    private suspend fun connect(mac: String): String? = when (val result = ble.connect(mac)) {
-        BleConnectResult.Ready -> null
-        BleConnectResult.NoService -> "设备没有蓝牙水控服务，请检查绑定的设备"
-        is BleConnectResult.Failed -> result.reason
+    /**
+     * 依次尝试连接候选广播地址（linyu v3.2.4）。
+     *
+     * - 单候选保持 15s 超时；双候选首地址 8s、后续 10s，候选之间留 250ms 给蓝牙栈释放旧连接；
+     * - 仅在 `Failed.retryableAddress == true` 时尝试下一个候选；
+     * - `NoService` 或本地错误（无适配器/蓝牙未开/地址无效）立即终止，不换地址重试。
+     */
+    internal suspend fun connectWithCandidates(
+        candidates: List<MacFormat.BleConnectCandidate>,
+        connectAttempt: suspend (MacFormat.BleConnectCandidate, Long) -> BleConnectResult,
+        betweenAttemptsDelay: suspend (Long) -> Unit = { pauseMs(it) },
+    ): CandidateConnectResult {
+        if (candidates.isEmpty()) return CandidateConnectResult.Failed("设备缺少有效的蓝牙地址，无法连接")
+        var lastError = "连接超时，请靠近设备后重试"
+        for ((index, candidate) in candidates.withIndex()) {
+            val timeoutMs = when {
+                candidates.size == 1 -> 15_000L
+                index == 0 -> 8_000L
+                else -> 10_000L
+            }
+            when (val cr = connectAttempt(candidate, timeoutMs)) {
+                is BleConnectResult.Ready ->
+                    return CandidateConnectResult.Ready(candidate.mac, candidate.source)
+                is BleConnectResult.NoService -> return CandidateConnectResult.NoService
+                is BleConnectResult.Failed -> {
+                    lastError = cr.reason
+                    if (!cr.retryableAddress || index == candidates.lastIndex) {
+                        return CandidateConnectResult.Failed(lastError)
+                    }
+                    betweenAttemptsDelay(250L)
+                }
+            }
+        }
+        return CandidateConnectResult.Failed(lastError)
     }
 
-    private suspend fun reconnect(mac: String): String? {
+    private suspend fun connectCandidates(candidates: List<MacFormat.BleConnectCandidate>): CandidateConnectResult =
+        connectWithCandidates(candidates, connectAttempt = { candidate, timeoutMs -> ble.connect(candidate.mac, timeoutMs) })
+
+    /** 根据设备台账/真实 MAC、扫描广播 MAC、历史命中 MAC 与会话优先地址连接设备，并记住命中的地址。 */
+    private suspend fun connectDevice(device: ShowerDevice, preferredMac: String?): CandidateConnectResult {
+        val ledger = device.mac.takeIf { it.isNotBlank() } ?: device.controlMac
+        val candidates = MacFormat.connectCandidates(
+            ledgerMac = ledger,
+            realMac = device.realMac.takeIf { it.isNotBlank() },
+            scannedMac = scannedMac(device.sn),
+            savedMac = savedMac(device.sn),
+            preferredMac = preferredMac,
+        )
+        val result = connectCandidates(candidates)
+        if (result is CandidateConnectResult.Ready) onConnectedMac(device.sn, result.mac)
+        return result
+    }
+
+    /** 恢复/关阀/结算阶段：优先用会话记下的命中地址，并允许扫描/历史地址兜底。 */
+    private suspend fun connectSession(session: BleSession): CandidateConnectResult {
+        val candidates = MacFormat.connectCandidates(
+            ledgerMac = session.mac,
+            scannedMac = scannedMac(session.sn),
+            savedMac = savedMac(session.sn),
+            preferredMac = session.mac,
+        )
+        val result = connectCandidates(candidates)
+        if (result is CandidateConnectResult.Ready) onConnectedMac(session.sn, result.mac)
+        return result
+    }
+
+    private fun connectError(result: CandidateConnectResult): String? = when (result) {
+        is CandidateConnectResult.Ready -> null
+        CandidateConnectResult.NoService -> "设备没有蓝牙水控服务，请检查绑定的设备"
+        is CandidateConnectResult.Failed -> result.reason
+    }
+
+    private suspend fun reconnect(mac: String, sn: String): String? {
         ble.disconnect()
         pauseMs(300L)
-        var error = connect(mac)
+        var error = reconnectCandidates(mac, sn)
         if (error != null) {
             pauseMs(500L)
-            error = connect(mac)
+            error = reconnectCandidates(mac, sn)
         }
         return error
+    }
+
+    private suspend fun reconnectCandidates(mac: String, sn: String): String? {
+        val candidates = MacFormat.connectCandidates(ledgerMac = mac, savedMac = savedMac(sn), preferredMac = mac)
+        return connectError(connectCandidates(candidates))
     }
 
     /** 0x22 关阀/过渡态后首次 0x23 可能不回包：同一条连接稍等重发，不立刻拆连接。 */
@@ -124,10 +216,10 @@ class ShowerBleController internal constructor(
     }
 
     /** 结算写回后重新查询表端，拿到全新的 state=0 与 randomNumber 以便继续直接开水。 */
-    private suspend fun refreshIdleState(mac: String): DeviceQueryState? {
+    private suspend fun refreshIdleState(mac: String, sn: String): DeviceQueryState? {
         pauseMs(250L)
         ble.query()?.takeIf { it.state == 0 }?.let { return it }
-        if (reconnect(mac) != null) return null
+        if (reconnect(mac, sn) != null) return null
         return ble.query()?.takeIf { it.state == 0 }
     }
 
@@ -135,7 +227,12 @@ class ShowerBleController internal constructor(
         onPrepared: (BleSession) -> Unit): BleOpenResult {
         require(previous == null || previous.accountPhone.isBlank() || previous.accountPhone == auth.phone) { "请使用开水时的账户" }
         if (!device.controlMac.matches(Regex("[0-9A-F]{12}"))) return BleOpenResult.Failed("设备蓝牙地址无效，请重新绑定")
-        connect(device.controlMac)?.let { return BleOpenResult.Failed(it) }
+        val preferred = previous?.takeIf { it.sn == device.sn }?.mac
+        val connected = connectDevice(device, preferred)
+        val activeMac = when (connected) {
+            is CandidateConnectResult.Ready -> connected.mac
+            else -> return BleOpenResult.Failed(connectError(connected) ?: "蓝牙连接失败")
+        }
         var state = queryWithRetry() ?: run {
             ble.disconnect()
             return BleOpenResult.Failed("设备未响应，请靠近热水器重试")
@@ -154,7 +251,7 @@ class ShowerBleController internal constructor(
                 }
             }
             settledPrevious = true
-            state = refreshIdleState(device.controlMac) ?: run {
+            state = refreshIdleState(activeMac, device.sn) ?: run {
                 ble.disconnect()
                 return BleOpenResult.Recovered("上一笔用水已结算，请靠近后重试开水")
             }
@@ -173,7 +270,8 @@ class ShowerBleController internal constructor(
                 ble.disconnect()
                 return BleOpenResult.Failed(e.message ?: "获取蓝牙费率失败")
             }
-        val session = BleSession(device.sn, device.controlMac, rate.consumeDate, rate.orderNo, auth.phone)
+        // 会话保存实际命中并连上的广播地址，而不是台账地址：恢复与关阀重连时应先回到这个地址。
+        val session = BleSession(device.sn, activeMac, rate.consumeDate, rate.orderNo, auth.phone)
         onPrepared(session)
         // From here on a timeout is unknown, never a safe retry.
         return if (ble.writeRate(rate.data)) BleOpenResult.Opened(session, settledPrevious = settledPrevious)
@@ -183,14 +281,14 @@ class ShowerBleController internal constructor(
     /** Read-only confirmation: do not send another rate or settle a bill while waiting. */
     suspend fun confirmRunning(session: BleSession, auth: ShowerAuth): Boolean {
         require(session.accountPhone.isBlank() || session.accountPhone == auth.phone) { "请使用开水时的账户" }
-        if (connect(session.mac) != null) return false
+        if (connectError(connectSession(session)) != null) return false
         val state = ble.query(timeoutMs = 1_000) ?: return false
         return state.state != 0 && state.state != 3 && state.state != 6
     }
 
     suspend fun inspect(session: BleSession, auth: ShowerAuth): BleInspection {
         require(session.accountPhone.isBlank() || session.accountPhone == auth.phone) { "请使用开水时的账户" }
-        connect(session.mac)?.let { return BleInspection.Pending(it) }
+        connectError(connectSession(session))?.let { return BleInspection.Pending(it) }
         val state = queryWithRetry() ?: return BleInspection.Pending("设备未响应，请靠近后重试")
         return when (state.state) {
             0 -> BleInspection.Settled
@@ -205,7 +303,7 @@ class ShowerBleController internal constructor(
 
     suspend fun close(session: BleSession, auth: ShowerAuth): BleInspection {
         require(session.accountPhone.isBlank() || session.accountPhone == auth.phone) { "请使用开水时的账户" }
-        connect(session.mac)?.let { return BleInspection.Pending(it) }
+        connectError(connectSession(session))?.let { return BleInspection.Pending(it) }
         val before = queryWithRetry() ?: return BleInspection.Pending("设备未响应，未发送关水指令")
         if (before.state == 0) return BleInspection.Settled
         if (before.state == 3 || before.state == 6) {
@@ -220,7 +318,7 @@ class ShowerBleController internal constructor(
         }
         if (!ble.closeValve()) return BleInspection.Pending("关水未确认，请检查水流并重试")
         // LinYu observed that collecting on the original connection can produce an invalid bill.
-        reconnect(session.mac)?.let { return BleInspection.Pending("水已关闭，但结算未完成；靠近设备后点击重试") }
+        reconnect(session.mac, session.sn)?.let { return BleInspection.Pending("水已关闭，但结算未完成；靠近设备后点击重试") }
         var after = queryWithRetry() ?: return BleInspection.Pending("水已关闭，但结算状态未确认")
         // 刚发完 0x22 时机械阀可能仍在转动、状态短暂保持 1：同一连接继续轮询等它落稳。
         if (after.state == 1) {

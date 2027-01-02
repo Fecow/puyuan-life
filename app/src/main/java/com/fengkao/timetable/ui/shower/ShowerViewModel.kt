@@ -47,7 +47,12 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
     private val api = ShowerApi()
     private val store = ShowerStore(application)
     private val scanner = ShowerScanner(application)
-    private val ble = ShowerBleController(application, api)
+    private val ble = ShowerBleController(
+        application, api,
+        savedMac = { sn -> store.bleConnectMac(sn) },
+        scannedMac = { sn -> store.bleScannedMac(sn) },
+        onConnectedMac = { sn, mac -> store.saveBleConnectMac(sn, mac) },
+    )
     private var scanJob: Job? = null
     private var auth = store.activeAuth()
     private val savedBle = store.bleSession()
@@ -439,7 +444,14 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.active || _state.value.unknown) return message("请先结束当前用水或刷新确认状态")
         action {
             stopScan()
+            // 若这次绑定来自「附近设备」扫描结果，记下实测的空口广播地址，供连接候选优先使用。
+            val rawTrim = raw.trim()
+            val scanned = _state.value.nearby.firstOrNull { nearby ->
+                nearby.mac.equals(rawTrim, ignoreCase = true) ||
+                    nearby.mac.replace(":", "").equals(rawTrim.replace(":", ""), ignoreCase = true)
+            }?.mac
             val device = io { api.device(account, code) }
+            if (scanned != null) io { store.saveBleScannedMac(device.sn, scanned) }
             val devices = (_state.value.devices.filterNot { it.sn == device.sn } + device)
             io { store.saveDevices(devices, device.sn) }
             _state.update { it.copy(devices = devices, selected = device.sn, message = "已设为默认设备") }

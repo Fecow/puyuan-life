@@ -36,7 +36,7 @@ class ShowerBleFlowTest {
         var lastWriteBack: ByteArray? = null
         var writeBacks = 0
         override val isBluetoothOn: Boolean = true
-        override suspend fun connect(mac: String): BleConnectResult {
+        override suspend fun connect(mac: String, timeoutMs: Long): BleConnectResult {
             events += "connect:$mac"; return BleConnectResult.Ready
         }
         override fun disconnect() { events += "disconnect" }
